@@ -48,7 +48,24 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 npm test
 # or
 npm run test:v2
+npm run test:person2
+npm run test:pairing   # RFID tag pairing
 ```
+
+---
+
+## 🏷️ Pairing RFID Tags with Items
+
+Each item is linked to the UID of the RFID tag stuck on it. Items start with a demo UID and show **Not paired** until you pair a real tag.
+
+1. Connect the app to the server the ESP32 posts to (**Settings → Device & Server**). The web app served by `npm start` is already connected.
+2. Tap **Pair Tag** on an item (onboarding step 5, or **Settings → Bags & RFID Items**). Adding an item there goes straight to pairing.
+3. Hold the item's tag against the bag's reader and press the bag's scan button (BOOT) within 60 seconds.
+4. The scan must contain exactly one tag that isn't paired yet. Already-paired tags in the bag are ignored. The bag beeps green when the tag is paired, red if it should be retried (no new tag, or more than one).
+
+No reader handy? Use **Enter the tag UID by hand** with the UID printed by `esp32/uid_scanner_test`. A tag can only be paired with one item.
+
+API: `POST /api/rfid/capture` (`{ itemId? }`) opens the window, `GET /api/rfid/capture` polls it, `DELETE /api/rfid/capture` cancels. While a window is open, `/api/hardware/scan` treats the scan as a pairing scan and leaves it out of scan history.
 
 ---
 

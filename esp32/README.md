@@ -12,6 +12,12 @@ Each sketch is in its own folder (Arduino IDE requires the folder name to match 
 
 ---
 
+## Pairing Tags with Items
+
+No firmware change is needed. Start pairing in the app (**Pair Tag**), hold the tag against the reader and press the BOOT button. The server answers that scan as a pairing scan: green LED + double beep means the tag was paired, red means try again. See the main README for details.
+
+---
+
 ## Option A: Flashing via Arduino IDE
 
 1. **Install Arduino IDE 2.x** (from arduino.cc).

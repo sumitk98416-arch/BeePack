@@ -4395,3 +4395,129 @@ input:checked + .slider:before {
 
 
 
+
+/* ==========================================================================
+   RFID TAG PAIRING DIALOG & PAIRED / DEMO TAG STATES
+   ========================================================================== */
+.tag-pairing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.tag-pairing-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.tag-pairing-status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-cyan);
+  background: rgba(0, 229, 255, 0.05);
+  color: #FFFFFF;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.tag-pairing-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent-cyan);
+  animation: tagPairPulse 1.2s ease-in-out infinite;
+}
+
+.tag-pairing-countdown {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.tag-pairing-status[data-state="captured"] {
+  border-color: var(--status-green);
+  background: rgba(0, 223, 143, 0.08);
+}
+
+.tag-pairing-status[data-state="captured"] .tag-pairing-dot {
+  background: var(--status-green);
+  animation: none;
+}
+
+.tag-pairing-status[data-state="expired"],
+.tag-pairing-status[data-state="error"] {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.tag-pairing-status[data-state="expired"] .tag-pairing-dot,
+.tag-pairing-status[data-state="error"] .tag-pairing-dot {
+  background: #EF4444;
+  animation: none;
+}
+
+.tag-pairing-actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+/* .btn-primary sets display, which would override the hidden attribute */
+.tag-pairing-actions [hidden] {
+  display: none;
+}
+
+.tag-pairing-manual summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin-bottom: 0.75rem;
+}
+
+.tag-pairing-manual .btn-secondary {
+  margin-top: 0.75rem;
+}
+
+.tag-pairing-input {
+  padding-left: 1rem;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.tag-pairing-input::placeholder {
+  text-transform: none;
+}
+
+@keyframes tagPairPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+/* Items still on a placeholder (demo) UID vs. paired with a real tag */
+.uid-tag-pill.is-demo,
+.rfid-uid-badge.is-demo {
+  color: var(--text-muted);
+  border-color: rgba(255, 255, 255, 0.12);
+  background: transparent;
+  font-style: italic;
+}
+
+.tag-paired-mark {
+  color: var(--status-green);
+  font-size: 0.72rem;
+  font-weight: 600;
+  margin-left: 0.4rem;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tag-pairing-dot { animation: none; }
+}

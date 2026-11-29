@@ -231,10 +231,12 @@ class SettingsManager {
                           </div>
                           <div class="item-cat-cell">${item.category || 'General'}</div>
                           <div class="item-uid-cell">
-                            <span class="uid-tag-pill">${item.rfidUid}</span>
+                            ${item.rfidPairedAt
+                              ? `<span class="uid-tag-pill">${item.rfidUid}</span><span class="tag-paired-mark">✓ Paired</span>`
+                              : `<span class="uid-tag-pill is-demo" title="Placeholder UID: pair a real tag so the bag can detect this item">Not paired</span>`}
                           </div>
                           <div class="item-actions-cell">
-                            <button class="btn-text-action btn-reassign-uid" data-item-id="${item.id}" data-uid="${item.rfidUid}">Reassign UID</button>
+                            <button class="btn-text-action btn-pair-tag" data-item-id="${item.id}">${item.rfidPairedAt ? 'Re-pair Tag' : 'Pair Tag'}</button>
                             <button class="btn-text-action text-danger btn-delete-item" data-item-id="${item.id}">Remove</button>
                           </div>
                         </div>
@@ -426,26 +428,42 @@ class SettingsManager {
       });
     });
 
-    // Add Item to Bag
+    // Pair a physical tag with an item. The server links it when the tag comes
+    // from the reader; a hand-typed UID is saved here.
+    const pairItemTag = async (itemId, itemName) => {
+      if (!window.tagPairing) return;
+      const result = await window.tagPairing.pair({ itemId, itemName });
+      if (result && !result.linked) {
+        const res = await fetch(`/api/user/items/${itemId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({ rfidUid: result.uid })
+        });
+        const data = await res.json();
+        if (!data.success) alert(data.error || 'Could not save the tag.');
+      }
+      await this.loadSettingsData();
+    };
+
+    // Add Item to Bag, then pair its tag
     this.container.querySelectorAll('.btn-add-item-modal').forEach(btn => {
       btn.addEventListener('click', async () => {
         const bagId = btn.getAttribute('data-bag-id');
         const itemName = prompt("Enter item name (e.g. 'Laptop', 'Keys', 'Charger'):");
         if (!itemName || !itemName.trim()) return;
 
-        const randomUid = Math.random().toString(16).substring(2, 10).toUpperCase();
-        const rfidUid = prompt("Enter RFID UID (or click OK to generate tag):", randomUid);
-
-        await fetch('/api/user/items', {
+        const res = await fetch('/api/user/items', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({
-            bagId,
-            name: itemName.trim(),
-            rfidUid: rfidUid || randomUid
-          })
+          body: JSON.stringify({ bagId, name: itemName.trim() })
         });
-        await this.loadSettingsData();
+        const data = await res.json();
+        if (data.success && data.item) {
+          await pairItemTag(data.item.id, data.item.name);
+        } else {
+          alert(data.error || 'Could not add the item.');
+          await this.loadSettingsData();
+        }
       });
     });
 
@@ -463,20 +481,12 @@ class SettingsManager {
       });
     });
 
-    // Reassign UID
-    this.container.querySelectorAll('.btn-reassign-uid').forEach(btn => {
-      btn.addEventListener('click', async () => {
+    // Pair / re-pair a tag for an existing item
+    this.container.querySelectorAll('.btn-pair-tag').forEach(btn => {
+      btn.addEventListener('click', () => {
         const itemId = btn.getAttribute('data-item-id');
-        const currentUid = btn.getAttribute('data-uid');
-        const newUid = prompt("Bring tag near RC522 or enter new RFID UID:", currentUid);
-        if (!newUid || newUid === currentUid) return;
-
-        await fetch(`/api/user/items/${itemId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ rfidUid: newUid })
-        });
-        await this.loadSettingsData();
+        const item = this.items.find(i => i.id === itemId);
+        pairItemTag(itemId, item ? item.name : 'this item');
       });
     });
 

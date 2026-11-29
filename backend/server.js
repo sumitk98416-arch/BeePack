@@ -362,6 +362,8 @@ app.post('/api/onboarding/items', requireAuth, (req, res) => {
       name: itemData.name.trim(),
       category: itemData.category || "General",
       rfidUid: cleanUid,
+      // Set when the UID came from a real tag (pairing); presets are demo UIDs
+      rfidPairedAt: typeof itemData.rfidPairedAt === 'string' ? itemData.rfidPairedAt : null,
       importance: itemData.importance || "critical",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -516,8 +518,15 @@ app.post('/api/user/items', requireAuth, (req, res) => {
     return res.status(404).json({ success: false, error: "Valid bag not found for this user" });
   }
 
-  const cleanUid = (rfidUid || `TAG_${crypto.randomBytes(4).toString('hex').toUpperCase()}`)
-    .trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+  // No UID given -> placeholder until the user pairs a real tag
+  const userUid = normalizeUid(rfidUid);
+  if (userUid) {
+    const clash = findItemWithUid(db, req.user.id, userUid);
+    if (clash) {
+      return res.status(409).json({ success: false, error: `Tag ${userUid} is already paired with "${clash.name}".` });
+    }
+  }
+  const cleanUid = userUid || normalizeUid(`TAG_${crypto.randomBytes(4).toString('hex').toUpperCase()}`);
 
   const newItem = {
     id: `item_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
@@ -526,6 +535,7 @@ app.post('/api/user/items', requireAuth, (req, res) => {
     name: name.trim(),
     category: category || "General",
     rfidUid: cleanUid,
+    rfidPairedAt: userUid ? new Date().toISOString() : null,
     importance: importance || "medium",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString()
@@ -548,8 +558,19 @@ app.put('/api/user/items/:id', requireAuth, (req, res) => {
   }
 
   let cleanUid = db.items[itemIndex].rfidUid;
+  let rfidPairedAt = db.items[itemIndex].rfidPairedAt || null;
   if (rfidUid) {
-    cleanUid = rfidUid.trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+    cleanUid = normalizeUid(rfidUid);
+    if (!cleanUid) {
+      return res.status(400).json({ success: false, error: "RFID UID must be hexadecimal (e.g. 04A23B9F)." });
+    }
+    const clash = findItemWithUid(db, req.user.id, cleanUid, id);
+    if (clash) {
+      return res.status(409).json({ success: false, error: `Tag ${cleanUid} is already paired with "${clash.name}".` });
+    }
+    if (cleanUid !== normalizeUid(db.items[itemIndex].rfidUid) || !rfidPairedAt) {
+      rfidPairedAt = new Date().toISOString();
+    }
   }
 
   db.items[itemIndex] = {
@@ -557,6 +578,7 @@ app.put('/api/user/items/:id', requireAuth, (req, res) => {
     name: name ? name.trim() : db.items[itemIndex].name,
     category: category || db.items[itemIndex].category,
     rfidUid: cleanUid,
+    rfidPairedAt,
     importance: importance || db.items[itemIndex].importance,
     bagId: bagId || db.items[itemIndex].bagId,
     updatedAt: new Date().toISOString()
@@ -851,6 +873,104 @@ function findBagForHardware(db, hardwareId, userId) {
   return null;
 }
 
+// ----------------------------------------------------
+// RFID TAG PAIRING
+// The ESP32 only scans when its button is pressed or the zipper closes, and the
+// app can't tell it to scan. So pairing uses a short window: the app opens one,
+// the user holds the new tag at the reader and presses the bag's scan button, and
+// the next hardware scan holding exactly one tag not yet linked to this user's
+// items is captured (and linked to the item, if the window was opened for one).
+// ----------------------------------------------------
+const PAIRING_WINDOW_MS = Number(process.env.PAIRING_WINDOW_MS) || 60 * 1000;
+const tagCaptures = new Map(); // userId -> capture state (in memory; windows are short-lived)
+
+function normalizeUid(uid) {
+  return String(uid || '').trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+}
+
+function findItemWithUid(db, userId, uid, exceptItemId = null) {
+  return db.items.find(i => i.userId === userId && normalizeUid(i.rfidUid) === uid && i.id !== exceptItemId);
+}
+
+function getCapture(userId) {
+  const capture = tagCaptures.get(userId);
+  if (capture && capture.status === 'waiting' && Date.now() > capture.expiresAt) {
+    capture.status = 'expired';
+    capture.message = 'No tag was scanned in time.';
+  }
+  return capture || null;
+}
+
+// Apply a hardware scan to an open pairing window. Returns the updated capture.
+function applyScanToCapture(db, capture, userId, uids) {
+  const ignore = new Set(capture.ignoreUids || []);
+  const newTags = [...new Set(uids)].filter(uid => uid && !ignore.has(uid) && !findItemWithUid(db, userId, uid));
+  capture.lastScanAt = new Date().toISOString();
+  capture.newTags = newTags;
+
+  if (newTags.length === 1) {
+    capture.status = 'captured';
+    capture.uid = newTags[0];
+    capture.message = `Tag ${capture.uid} captured.`;
+    if (capture.itemId) {
+      const item = db.items.find(i => i.id === capture.itemId && i.userId === userId);
+      if (item) {
+        item.rfidUid = capture.uid;
+        item.rfidPairedAt = capture.lastScanAt;
+        item.updatedAt = capture.lastScanAt;
+        capture.linked = true;
+        saveDb(db);
+      }
+    }
+  } else if (newTags.length === 0) {
+    capture.message = uids.length === 0
+      ? 'The scan found no tags. Hold the tag flat against the reader and press scan again.'
+      : 'The scan only found tags that are already paired. Hold the new tag against the reader and press scan again.';
+  } else {
+    capture.message = `${newTags.length} unpaired tags were found. Keep only one new tag near the reader and press scan again.`;
+  }
+  return capture;
+}
+
+// Start a pairing window. Optional itemId links the captured tag to that item.
+// ignoreUids: tags paired in the app but not saved yet (onboarding), so a tag
+// still lying near the reader isn't mistaken for the new one.
+app.post('/api/rfid/capture', requireAuth, (req, res) => {
+  const { itemId = null } = req.body || {};
+  const ignoreUids = Array.isArray(req.body && req.body.ignoreUids) ? req.body.ignoreUids.map(normalizeUid).filter(Boolean) : [];
+  const db = getDb();
+  if (itemId && !db.items.find(i => i.id === itemId && i.userId === req.user.id)) {
+    return res.status(404).json({ success: false, error: "Item not found or unauthorized" });
+  }
+  if (!db.bags.some(b => b.userId === req.user.id)) {
+    return res.status(400).json({ success: false, error: "Create a bag before pairing tags." });
+  }
+  const now = Date.now();
+  const capture = {
+    status: 'waiting',
+    itemId,
+    ignoreUids,
+    startedAt: new Date(now).toISOString(),
+    expiresAt: now + PAIRING_WINDOW_MS,
+    uid: null,
+    linked: false,
+    newTags: [],
+    lastScanAt: null,
+    message: 'Hold the tag against the reader and press the scan button on the bag.'
+  };
+  tagCaptures.set(req.user.id, capture);
+  res.status(201).json({ success: true, capture });
+});
+
+app.get('/api/rfid/capture', requireAuth, (req, res) => {
+  res.json({ success: true, capture: getCapture(req.user.id) || { status: 'idle' } });
+});
+
+app.delete('/api/rfid/capture', requireAuth, (req, res) => {
+  tagCaptures.delete(req.user.id);
+  res.json({ success: true });
+});
+
 // Hardware / ESP32 scan ingestion endpoint
 app.post('/api/hardware/scan', (req, res) => {
   const { hardwareId, tags = [], battery = 95 } = req.body;
@@ -866,7 +986,23 @@ app.post('/api/hardware/scan', (req, res) => {
 
   // Proxy to bag check engine
   const expectedItems = db.items.filter(i => i.bagId === bag.id);
-  const cleanUids = tags.map(t => t.trim().toUpperCase().replace(/[^0-9A-F]/g, ''));
+  const cleanUids = tags.map(normalizeUid).filter(Boolean);
+
+  // A scan made while a pairing window is open is a pairing scan, not a bag
+  // check: don't record it in scan history (it would show items as missing).
+  const capture = getCapture(user.id);
+  if (capture && capture.status === 'waiting') {
+    applyScanToCapture(db, capture, user.id, cleanUids);
+    const paired = capture.status === 'captured';
+    return res.json({
+      success: true,
+      mode: 'pairing',
+      pairing: capture,
+      // The current firmware reads scan.isAllPresent for its LED and beeps:
+      // green double beep = tag paired, red = try again.
+      scan: { isAllPresent: paired }
+    });
+  }
 
   const presentItems = expectedItems.filter(i => cleanUids.includes(i.rfidUid.toUpperCase()));
   const missingItems = expectedItems.filter(i => !cleanUids.includes(i.rfidUid.toUpperCase()));

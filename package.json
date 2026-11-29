@@ -9,6 +9,7 @@
     "test": "node backend/test_api.js",
     "test:v2": "node backend/test_v2_flow.js",
     "test:person2": "node backend/test_beepack_backend.js",
+    "test:pairing": "node backend/test_tag_pairing.js",
     "cap:sync": "npx cap sync",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios"

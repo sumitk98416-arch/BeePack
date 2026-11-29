@@ -494,7 +494,7 @@ class OnboardingManager {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.5" fill="var(--accent-cyan)"/></svg>
             <span class="sim-title">RC522 Antenna Surface (Touch / Proximity Zone)</span>
           </div>
-          <p class="sim-desc">Short-range physical RFID: Touch item tag near reader to capture unique UID.</p>
+          <p class="sim-desc">Tap <strong>Pair Tag</strong>, hold the item's tag against the bag's reader and press the bag's scan button. Items you skip keep a demo tag; you can pair them later in Settings.</p>
         </div>
 
         <!-- Items Table / List -->
@@ -506,8 +506,10 @@ class OnboardingManager {
                 <input type="text" class="item-name-input" value="${item.name}" placeholder="Item name">
               </div>
               <div class="rfid-item-right">
-                <span class="rfid-uid-badge" title="Paired RFID UID">${item.rfidUid}</span>
-                <button type="button" class="btn-sim-touch" title="Simulate touching tag on RC522 reader">Tap Tag</button>
+                ${item.rfidPairedAt
+                  ? `<span class="rfid-uid-badge" title="Paired RFID UID">${item.rfidUid}</span>`
+                  : `<span class="rfid-uid-badge is-demo" title="Demo tag: pair a real tag so the bag can detect this item">Not paired</span>`}
+                <button type="button" class="btn-sim-touch btn-pair-tag" title="Pair this item with a physical RFID tag">${item.rfidPairedAt ? 'Re-pair' : 'Pair Tag'}</button>
                 <button type="button" class="btn-remove-item" title="Remove item">✕</button>
               </div>
             </div>
@@ -560,7 +562,15 @@ class OnboardingManager {
     const listEl = container.querySelector('#rfidItemsList');
     const addBtn = container.querySelector('#btnAddItemRow');
 
+    // Keep typed names before re-rendering the list
+    const syncNames = () => {
+      container.querySelectorAll('.item-name-input').forEach((inp, idx) => {
+        if (this.items[idx]) this.items[idx].name = inp.value.trim() || this.items[idx].name;
+      });
+    };
+
     addBtn.addEventListener('click', () => {
+      syncNames();
       const randomUid = Math.random().toString(16).substring(2, 10).toUpperCase();
       this.items.push({
         name: 'New Belonging',
@@ -573,6 +583,7 @@ class OnboardingManager {
 
     listEl.querySelectorAll('.btn-remove-item').forEach(btn => {
       btn.addEventListener('click', (e) => {
+        syncNames();
         const card = e.target.closest('.rfid-item-card');
         const idx = parseInt(card.getAttribute('data-index'), 10);
         this.items.splice(idx, 1);
@@ -580,15 +591,31 @@ class OnboardingManager {
       });
     });
 
-    listEl.querySelectorAll('.btn-sim-touch').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+    // Items aren't saved yet, so the dialog only captures the UID; it's sent
+    // with the rest of the items when the user continues.
+    listEl.querySelectorAll('.btn-pair-tag').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        if (!window.tagPairing) return;
+        syncNames();
         const card = e.target.closest('.rfid-item-card');
         const idx = parseInt(card.getAttribute('data-index'), 10);
-        const newUid = Math.random().toString(16).substring(2, 10).toUpperCase();
-        this.items[idx].rfidUid = newUid;
-        card.querySelector('.rfid-uid-badge').innerText = newUid;
-        card.classList.add('flash-cyan');
-        setTimeout(() => card.classList.remove('flash-cyan'), 600);
+        const pairedElsewhere = this.items.filter((it, i) => i !== idx && it.rfidPairedAt).map(it => it.rfidUid);
+        const result = await window.tagPairing.pair({ itemName: this.items[idx].name, ignoreUids: pairedElsewhere });
+        if (!result) return;
+
+        const clash = this.items.find((it, i) => i !== idx && it.rfidPairedAt && it.rfidUid === result.uid);
+        if (clash) {
+          alert(`Tag ${result.uid} is already paired with "${clash.name}". Use a different tag.`);
+          return;
+        }
+        this.items[idx].rfidUid = result.uid;
+        this.items[idx].rfidPairedAt = new Date().toISOString();
+        this.renderStep5Items(container);
+        const updated = container.querySelector(`.rfid-item-card[data-index="${idx}"]`);
+        if (updated) {
+          updated.classList.add('flash-cyan');
+          setTimeout(() => updated.classList.remove('flash-cyan'), 600);
+        }
       });
     });
   }

@@ -557,6 +557,14 @@
     return null;
   }
 
+  function normalizeUid(uid) {
+    return String(uid || '').trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+  }
+
+  function findItemWithUid(db, userId, uid, exceptItemId = null) {
+    return (db.items || []).find((i) => i.userId === userId && normalizeUid(i.rfidUid) === uid && i.id !== exceptItemId);
+  }
+
   function jsonResponse(status, body) {
     return new Response(JSON.stringify(body), {
       status,
@@ -806,6 +814,7 @@
           id: itemId, itemId, userId: reqUser.id, bagId: targetBag.id,
           name: itemData.name.trim(), category: itemData.category || 'General',
           rfidUid: cleanUid, type: 'REGULAR', status: 'IN_BAG',
+          rfidPairedAt: typeof itemData.rfidPairedAt === 'string' ? itemData.rfidPairedAt : null,
           importance: itemData.importance || 'critical',
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
         };
@@ -901,11 +910,17 @@
       const db = getDb();
       const targetBag = db.bags.find((b) => b.id === bagId && b.userId === reqUser.id) || db.bags.find((b) => b.userId === reqUser.id);
       if (!targetBag) return jsonResponse(404, { success: false, error: 'Valid bag not found for this user' });
-      const cleanUid = (rfidUid || `TAG_${randomHex(4).toUpperCase()}`).trim().toUpperCase().replace(/[^0-9A-F]/g, '');
+      const userUid = normalizeUid(rfidUid);
+      if (userUid) {
+        const clash = findItemWithUid(db, reqUser.id, userUid);
+        if (clash) return jsonResponse(409, { success: false, error: `Tag ${userUid} is already paired with "${clash.name}".` });
+      }
+      const cleanUid = userUid || normalizeUid(`TAG_${randomHex(4).toUpperCase()}`);
       const id = `item_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
       const newItem = {
         id, itemId: id, userId: reqUser.id, bagId: targetBag.id,
         name: name.trim(), category: category || 'General', rfidUid: cleanUid,
+        rfidPairedAt: userUid ? new Date().toISOString() : null,
         type: 'REGULAR', status: 'IN_BAG', importance: importance || 'medium',
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
       };
@@ -923,11 +938,21 @@
       if (idx === -1) return jsonResponse(404, { success: false, error: 'Item not found or unauthorized' });
       if (upperMethod === 'PUT') {
         const { name, category, rfidUid, importance, bagId } = body;
+        let cleanUid = db.items[idx].rfidUid;
+        let rfidPairedAt = db.items[idx].rfidPairedAt || null;
+        if (rfidUid) {
+          cleanUid = normalizeUid(rfidUid);
+          if (!cleanUid) return jsonResponse(400, { success: false, error: 'RFID UID must be hexadecimal (e.g. 04A23B9F).' });
+          const clash = findItemWithUid(db, reqUser.id, cleanUid, id);
+          if (clash) return jsonResponse(409, { success: false, error: `Tag ${cleanUid} is already paired with "${clash.name}".` });
+          if (cleanUid !== normalizeUid(db.items[idx].rfidUid) || !rfidPairedAt) rfidPairedAt = new Date().toISOString();
+        }
         db.items[idx] = {
           ...db.items[idx],
           name: name ? name.trim() : db.items[idx].name,
           category: category || db.items[idx].category,
-          rfidUid: rfidUid ? rfidUid.trim().toUpperCase().replace(/[^0-9A-F]/g, '') : db.items[idx].rfidUid,
+          rfidUid: cleanUid,
+          rfidPairedAt,
           importance: importance || db.items[idx].importance,
           bagId: bagId || db.items[idx].bagId,
           updatedAt: new Date().toISOString()
@@ -1093,6 +1118,20 @@
         },
         notification: notificationRecord
       });
+    }
+
+    // Tag pairing needs scans from the ESP32, which only reach the Node server.
+    if (pathname === '/api/rfid/capture') {
+      if (!reqUser) return requireAuthFail();
+      if (upperMethod === 'POST') {
+        return jsonResponse(409, {
+          success: false,
+          code: 'SERVER_REQUIRED',
+          error: 'Pairing with the bag\'s reader needs the server connection. Set it in Settings → Device & Server, or enter the tag UID by hand.'
+        });
+      }
+      if (upperMethod === 'GET') return jsonResponse(200, { success: true, capture: { status: 'idle' } });
+      if (upperMethod === 'DELETE') return jsonResponse(200, { success: true });
     }
 
     if (upperMethod === 'POST' && pathname === '/api/hardware/scan') {
