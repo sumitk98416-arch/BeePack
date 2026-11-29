@@ -8,7 +8,10 @@
     "dev": "node backend/server.js",
     "test": "node backend/test_api.js",
     "test:v2": "node backend/test_v2_flow.js",
-    "test:person2": "node backend/test_beepack_backend.js"
+    "test:person2": "node backend/test_beepack_backend.js",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios"
   },
   "keywords": [
     "esp32",
@@ -22,6 +25,12 @@
   "author": "Smart Backpack Team",
   "license": "MIT",
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
+    "@capacitor/splash-screen": "^8.0.2",
+    "@capacitor/status-bar": "^8.0.4",
     "cors": "^2.8.5",
     "express": "^4.19.2"
   }

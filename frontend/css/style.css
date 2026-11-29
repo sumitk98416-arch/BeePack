@@ -4296,5 +4296,37 @@ input:checked + .slider:before {
   border-color: #FFFFFF;
 }
 
+/* ==========================================================================
+   MOBILE APP SAFE-AREA & TOUCH POLISH (Capacitor Android / iOS)
+   Zero visual impact on desktop browsers; respects notches & home indicators.
+   ========================================================================== */
+@supports (padding-top: env(safe-area-inset-top)) {
+  body {
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .navbar {
+    top: 0;
+    padding-top: env(safe-area-inset-top);
+    height: calc(var(--nav-height) + env(safe-area-inset-top));
+  }
+
+  .zipper-gateway {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .app-view-container {
+    padding-top: calc(var(--nav-height) + env(safe-area-inset-top) + 1rem);
+    padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+  }
+
+  .footer {
+    padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+  }
+}
+
+
 
 

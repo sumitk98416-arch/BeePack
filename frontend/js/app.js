@@ -4,6 +4,18 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+  // 0. Native Capacitor StatusBar & SplashScreen setup (no-op on web)
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+    const plugins = window.Capacitor.Plugins || {};
+    if (plugins.StatusBar) {
+      plugins.StatusBar.setStyle({ style: 'DARK' }).catch(() => {});
+      plugins.StatusBar.setBackgroundColor({ color: '#000000' }).catch(() => {});
+    }
+    if (plugins.SplashScreen) {
+      plugins.SplashScreen.hide().catch(() => {});
+    }
+  }
+
   // 1. Sticky Navbar scroll detection
   const navbar = document.getElementById('navbar');
   window.addEventListener('scroll', () => {

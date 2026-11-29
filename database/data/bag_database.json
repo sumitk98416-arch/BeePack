@@ -310,8 +310,9 @@
       "userId": "usr_demo_01",
       "itemId": "item_01",
       "reminderTime": "2026-09-12T07:30:45.693Z",
-      "status": "PENDING",
-      "message": "Remember to bring Laptop charger before evening lab!"
+      "status": "FIRED",
+      "message": "Remember to bring Laptop charger before evening lab!",
+      "firedAt": "2026-11-29T12:35:53.206Z"
     },
     {
       "reminderId": "rem_1789194645784_259",
@@ -326,6 +327,15 @@
     }
   ],
   "activities": [
+    {
+      "activityId": "act_1795955753211_931",
+      "id": "act_1795955753211_336",
+      "userId": "usr_demo_01",
+      "type": "REMINDER_CREATED",
+      "itemId": "item_01",
+      "timestamp": "2026-11-29T12:35:53.206Z",
+      "details": "Remember to bring Laptop charger before evening lab!"
+    },
     {
       "activityId": "act_1789195000700_226",
       "id": "act_1789195000701",
