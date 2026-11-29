@@ -6,10 +6,13 @@
  * - Connects over 2.4 GHz Wi-Fi and POSTs live scans & zipper events to Backend API
  *   - POST /api/hardware/scan  (multi-tag bag inventory check -> Green/Red LED + Buzzer)
  *   - POST /api/bag/event      (Reed switch OPEN / CLOSE -> Backend Activity & Email)
- * - Persistent NVS configuration (Preferences) for Wi-Fi SSID, Password & Server URL
+ * - Persistent NVS configuration (Preferences) for Wi-Fi SSID, Password, Server URL
+ *   and the bag's device key (sent as X-Device-Key; copy it from the app:
+ *   Settings > Device & server > Bag devices)
  * - Serial Console provisioning:
  *     WIFI:<ssid>|<password>
  *     SERVER:<http://ip:3000>
+ *     KEY:<device key>
  *     SCAN
  *     STATUS
  *     RESET_WIFI
@@ -51,6 +54,7 @@ WebServer setupServer(80);
 String wifiSsid = "";
 String wifiPass = "";
 String serverUrl = DEFAULT_SERVER_URL;
+String deviceKey = "";   // identifies this bag to the server
 bool apModeActive = false;
 bool isScanning = false;
 
@@ -63,6 +67,9 @@ String serialBuffer = "";
 void loadConfig();
 void saveWifiConfig(const String& ssid, const String& pass);
 void saveServerUrl(const String& url);
+void saveDeviceKey(const String& key);
+void addAuthHeaders(HTTPClient& http);
+void explainHttpError(int code);
 bool connectToWifi();
 void startConfigPortal();
 void handlePortalRoot();
@@ -113,6 +120,7 @@ void setup() {
   loadConfig();
   Serial.printf(">> Hardware ID: %s\n", HARDWARE_ID);
   Serial.printf(">> Backend URL: %s\n", serverUrl.c_str());
+  Serial.printf(">> Device key: %s\n", deviceKey.length() ? "set" : "NOT SET (send KEY:<key>)");
 
   if (wifiSsid.length() > 0) {
     if (!connectToWifi()) {
@@ -123,7 +131,7 @@ void setup() {
     startConfigPortal();
   }
 
-  Serial.println(">> Serial Commands: WIFI:<ssid>|<pass> | SERVER:<url> | SCAN | STATUS | RESET_WIFI");
+  Serial.println(">> Serial Commands: WIFI:<ssid>|<pass> | SERVER:<url> | KEY:<device key> | SCAN | STATUS | RESET_WIFI");
   beep(2000, 90);
   delay(60);
   beep(2800, 120);
@@ -184,6 +192,7 @@ void loadConfig() {
   wifiSsid = prefs.getString("ssid", "");
   wifiPass = prefs.getString("pass", "");
   serverUrl = prefs.getString("server", DEFAULT_SERVER_URL);
+  deviceKey = prefs.getString("devkey", "");
   prefs.end();
   if (serverUrl.length() == 0) serverUrl = DEFAULT_SERVER_URL;
 }
@@ -205,6 +214,30 @@ void saveServerUrl(const String& url) {
   prefs.putString("server", clean);
   prefs.end();
   serverUrl = clean;
+}
+
+void saveDeviceKey(const String& key) {
+  String clean = key;
+  clean.trim();
+  prefs.begin("beepack", false);
+  prefs.putString("devkey", clean);
+  prefs.end();
+  deviceKey = clean;
+}
+
+void addAuthHeaders(HTTPClient& http) {
+  http.addHeader("Content-Type", "application/json");
+  if (deviceKey.length() > 0) {
+    http.addHeader("X-Device-Key", deviceKey);
+  }
+}
+
+void explainHttpError(int code) {
+  if (code == 401) {
+    Serial.println(deviceKey.length() == 0
+      ? "!! Server needs this bag's device key. In the app open Settings > Device & server > Bag devices, copy the key, then send KEY:<key>."
+      : "!! Server rejected the device key. It may have been replaced: copy the current key from the app and send KEY:<key>.");
+  }
 }
 
 bool connectToWifi() {
@@ -290,6 +323,7 @@ void handlePortalRoot() {
                 "<label>Wi-Fi SSID (2.4 GHz)</label><input id='ssid' name='ssid' value='" + htmlEscape(wifiSsid) + "' required>"
                 "<label>Wi-Fi Password</label><input name='pass' type='password' value='" + htmlEscape(wifiPass) + "'>"
                 "<label>Backend Server URL</label><input name='server' value='" + htmlEscape(serverUrl) + "' required>"
+                "<label>Device Key (app: Settings &gt; Device &amp; server)</label><input name='devkey' placeholder='" + String(deviceKey.length() ? "Saved. Leave empty to keep it" : "dk_...") + "' autocomplete='off'>"
                 "<button type='submit'>Save & Connect</button></form></div></body></html>";
   setupServer.send(200, "text/html", html);
 }
@@ -298,10 +332,13 @@ void handlePortalSave() {
   String ssid = setupServer.arg("ssid");
   String pass = setupServer.arg("pass");
   String srv  = setupServer.arg("server");
+  String key  = setupServer.arg("devkey");
 
   ssid.trim();
   if (ssid.length() > 0) saveWifiConfig(ssid, pass);
   if (srv.length() > 0) saveServerUrl(srv);
+  key.trim();
+  if (key.length() > 0) saveDeviceKey(key);
 
   setupServer.send(200, "text/html",
     "<html><body style='font-family:sans-serif;background:#080B10;color:#FFF;padding:32px;text-align:center;'>"
@@ -334,6 +371,9 @@ void handleSerialCommand(String cmd) {
     String newSrv = cmd.substring(7);
     saveServerUrl(newSrv);
     Serial.printf(">> Saved Backend URL: %s\n", serverUrl.c_str());
+  } else if (cmd.startsWith("KEY:")) {
+    saveDeviceKey(cmd.substring(4));
+    Serial.printf(">> Saved device key (%d chars).\n", deviceKey.length());
   } else if (cmd.equalsIgnoreCase("SCAN")) {
     triggerScan();
   } else if (cmd.equalsIgnoreCase("RESET_WIFI")) {
@@ -347,14 +387,15 @@ void handleSerialCommand(String cmd) {
     startConfigPortal();
   } else if (cmd.equalsIgnoreCase("STATUS")) {
     byte v = mfrc522.PCD_ReadRegister(mfrc522.VersionReg);
-    Serial.printf("STATUS | WiFi=%s | IP=%s | Server=%s | MFRC522=0x%02X | Reed=%s\n",
+    Serial.printf("STATUS | WiFi=%s | IP=%s | Server=%s | Key=%s | MFRC522=0x%02X | Reed=%s\n",
                   (WiFi.status() == WL_CONNECTED) ? "CONNECTED" : (apModeActive ? "AP_SETUP" : "DISCONNECTED"),
                   WiFi.localIP().toString().c_str(),
                   serverUrl.c_str(),
+                  deviceKey.length() ? "set" : "MISSING",
                   v,
                   (digitalRead(REED_SWITCH_PIN) == LOW) ? "CLOSED" : "OPEN");
   } else {
-    Serial.println("!! Unknown command. Try: WIFI:<ssid>|<pass>, SERVER:<url>, SCAN, STATUS, RESET_WIFI");
+    Serial.println("!! Unknown command. Try: WIFI:<ssid>|<pass>, SERVER:<url>, KEY:<device key>, SCAN, STATUS, RESET_WIFI");
   }
 }
 
@@ -425,8 +466,9 @@ void sendHardwareScan() {
   String endpoint = serverUrl + "/api/hardware/scan";
   http.begin(endpoint);
   http.setTimeout(5000);
-  http.addHeader("Content-Type", "application/json");
+  addAuthHeaders(http);
   int code = http.POST(payload);
+  explainHttpError(code);
 
   if (code > 0) {
     String resp = http.getString();
@@ -474,9 +516,10 @@ void sendBagEvent(const char* eventName) {
   String endpoint = serverUrl + "/api/bag/event";
   http.begin(endpoint);
   http.setTimeout(5000);
-  http.addHeader("Content-Type", "application/json");
+  addAuthHeaders(http);
   int code = http.POST(payload);
   Serial.printf(">> Bag Event '%s' -> HTTP %d\n", eventName, code);
+  explainHttpError(code);
   http.end();
 }
 

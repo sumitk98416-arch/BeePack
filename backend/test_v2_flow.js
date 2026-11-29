@@ -4,9 +4,11 @@
  * Daily Bag Check, Missing Item Detection, Email Notifications, and Security Scoping.
  */
 
+const { startServer } = require('./test_helpers');
 const http = require('http');
 
-const BASE_URL = 'http://localhost:3000';
+const PORT = 3012;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
 
 function request(method, path, body = null, token = null) {
   return new Promise((resolve, reject) => {
@@ -51,6 +53,7 @@ function assert(condition, message) {
 }
 
 async function runTests() {
+  const server = await startServer(PORT);
   console.log('\n======================================================');
   console.log('  RUNNING BEEPACK v2 AUTOMATED TEST SUITE');
   console.log('======================================================\n');
@@ -212,9 +215,10 @@ async function runTests() {
   console.log('\n======================================================');
   console.log('  🎉 ALL 12 TEST SUITE MODULES PASSED SUCCESSFULLY!');
   console.log('======================================================\n');
+  server.close();
 }
 
-runTests().catch(err => {
+runTests().then(() => process.exit(0)).catch(err => {
   console.error("Test execution failed with error:", err);
   process.exit(1);
 });

@@ -51,12 +51,13 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
     if (settings.notifyOnMissing === false) shouldDispatch = false;
   }
 
-  const recipientEmail = (user && user.email) ? user.email : "murtazajamali07@gmail.com";
-  const recipientName = (user && user.name) ? user.name : "Murtaza Jamali";
+  // No user, no email: never fall back to some other address
+  const recipientEmail = (user && user.email) ? user.email : null;
+  const recipientName = (user && user.name) ? user.name : '';
 
   const notificationRecord = {
     id: `notif_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-    userId: user ? (user.userId || user.id) : (userId || "usr_demo_01"),
+    userId: user ? (user.userId || user.id) : userId,
     type,
     title: title || `BeePack Alert: ${type}`,
     message: message || `Notification for event: ${type}`,
@@ -72,11 +73,12 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
   saveDb(db);
 
   // Send real email if preferences allow
-  if (shouldDispatch && settings.emailEnabled !== false) {
+  if (shouldDispatch && settings.emailEnabled !== false && recipientEmail) {
     const bag = (db.bags || []).find(b => b.userId === (user ? user.userId : userId)) || { name: 'My College Bag', hardwareId: 'ESP32-BAG-01' };
 
     if (type === 'BAG_OPENED') {
       sendBagOpenedEmail({
+        userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
         userName: recipientName,
         bagName: (data && data.bagName) || bag.name,
@@ -90,6 +92,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
       });
     } else if (type === 'BAG_CLOSED') {
       sendBagClosedEmail({
+        userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
         userName: recipientName,
         bagName: (data && data.bagName) || bag.name,
@@ -104,6 +107,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
     } else if (type === 'REMINDER_FIRED') {
       const item = (db.items || []).find(i => i.id === data.itemId || i.itemId === data.itemId) || { name: "Essential Item" };
       sendReminderEmail({
+        userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
         userName: recipientName,
         itemName: item.name,

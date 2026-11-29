@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const { getDb, saveDb, DEFAULT_SEED_DATA } = require('../database/db');
+const { SessionStore } = require('./session_store');
 const { dispatchNotification } = require('./notifications');
 const { startScheduler, checkPendingReminders } = require('./reminder_scheduler');
 const { sendEmail, sendBagOpenedEmail, sendBagClosedEmail, sendReminderEmail } = require('./email_service');
@@ -19,8 +20,19 @@ app.use(express.static(path.join(__dirname, '../frontend')));
 // AUTHENTICATION & SESSION MANAGEMENT
 // ----------------------------------------------------
 
-// In-memory token session store (maps session token -> userId)
-const sessions = new Map();
+// Session store (token -> userId), persisted so restarts don't sign users out
+const sessions = new SessionStore();
+
+// Email-only "demo" sign-in trusts whatever email it is given, and Google tokens
+// are not verified yet. Allowed in development; off in production unless
+// explicitly enabled, until real Google sign-in is set up.
+const demoLoginAllowed = () => process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEMO_LOGIN === 'true';
+
+function rejectIfDemoLoginDisabled(res) {
+  if (demoLoginAllowed()) return false;
+  res.status(503).json({ success: false, error: "Sign-in isn't available yet: Google sign-in has not been configured on this server." });
+  return true;
+}
 
 // Helper: generate session token
 function createSession(userId) {
@@ -54,30 +66,65 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ success: false, error: "User account not found." });
   }
 
+  // Older routes (the backend API contract) also take a userId in the query or
+  // body. A signed-in user may only act for themselves.
+  const ownId = user.userId || user.id;
+  const askedIds = [req.query && req.query.userId, req.body && req.body.userId].filter(Boolean);
+  if (askedIds.some(id => id !== ownId && id !== user.id)) {
+    return res.status(403).json({ success: false, error: "You can only access your own data." });
+  }
+
   req.user = user;
   req.sessionToken = token;
   next();
 }
 
-// Optional Auth Middleware (for endpoints that work both logged in or with defaults)
-function optionalAuth(req, res, next) {
-  const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : req.headers['x-session-token'];
+// ----------------------------------------------------
+// ESP32 DEVICE AUTHENTICATION
+// Each bag has a secret device key; the ESP32 sends it in the X-Device-Key
+// header. The key also identifies exactly which bag (and owner) a request is for.
+// ----------------------------------------------------
+const newDeviceKey = () => `dk_${crypto.randomBytes(20).toString('hex')}`;
 
-  if (token && sessions.has(token)) {
-    const session = sessions.get(token);
-    if (session.expiresAt >= Date.now()) {
-      const db = getDb();
-      const user = db.users.find(u => u.id === session.userId || u.userId === session.userId);
-      if (user) req.user = user;
-    }
+// Give a bag a device key if it doesn't have one. Returns true if one was added.
+function ensureDeviceKey(bag) {
+  if (bag && !bag.deviceKey) {
+    bag.deviceKey = newDeviceKey();
+    return true;
   }
+  return false;
+}
+
+function keysMatch(a, b) {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function requireDevice(req, res, next) {
+  const key = req.headers['x-device-key'];
+  if (!key) {
+    return res.status(401).json({ success: false, error: "Device key required (X-Device-Key header). Copy it from Settings > Bags & RFID Items." });
+  }
+  const db = getDb();
+  const bag = (db.bags || []).find(b => b.deviceKey && keysMatch(b.deviceKey, key));
+  if (!bag) {
+    return res.status(401).json({ success: false, error: "Unknown device key." });
+  }
+  req.deviceBag = bag;
   next();
+}
+
+// Routes used by both the app (signed-in user) and the ESP32 (device key)
+function requireUserOrDevice(req, res, next) {
+  if (req.headers.authorization || req.headers['x-session-token']) return requireAuth(req, res, next);
+  return requireDevice(req, res, next);
 }
 
 // Google Authentication Endpoint
 // Accepts Google ID token payload or OAuth profile info
 app.post('/api/auth/google', (req, res) => {
+  if (rejectIfDemoLoginDisabled(res)) return;
   let { googleId, email, name, profileImage, credential, idToken } = req.body;
 
   if (credential || idToken) {
@@ -317,6 +364,7 @@ app.post('/api/onboarding/bag', requireAuth, (req, res) => {
     updatedAt: new Date().toISOString()
   };
 
+  ensureDeviceKey(newBag);
   db.bags.push(newBag);
 
   const user = db.users.find(u => u.id === req.user.id);
@@ -414,7 +462,10 @@ app.post('/api/onboarding/complete', requireAuth, (req, res) => {
 // Get user's bags
 app.get('/api/user/bags', requireAuth, (req, res) => {
   const db = getDb();
-  const userBags = db.bags.filter(b => b.userId === req.user.id).map(bag => {
+  // Bags created before device keys existed get one the first time they're listed
+  const mine = db.bags.filter(b => b.userId === req.user.id);
+  if (mine.map(ensureDeviceKey).some(Boolean)) saveDb(db);
+  const userBags = mine.map(bag => {
     const bagItems = db.items.filter(i => i.bagId === bag.id);
     return {
       ...bag,
@@ -422,6 +473,19 @@ app.get('/api/user/bags', requireAuth, (req, res) => {
     };
   });
   res.json({ success: true, bags: userBags });
+});
+
+// New device key for a bag (e.g. a device was lost). The old key stops working.
+app.post('/api/user/bags/:id/device-key', requireAuth, (req, res) => {
+  const db = getDb();
+  const bag = db.bags.find(b => b.id === req.params.id && b.userId === req.user.id);
+  if (!bag) {
+    return res.status(404).json({ success: false, error: "Bag not found or unauthorized" });
+  }
+  bag.deviceKey = newDeviceKey();
+  bag.updatedAt = new Date().toISOString();
+  saveDb(db);
+  res.json({ success: true, bag });
 });
 
 // Create a new bag
@@ -444,6 +508,7 @@ app.post('/api/user/bags', requireAuth, (req, res) => {
     updatedAt: new Date().toISOString()
   };
 
+  ensureDeviceKey(newBag);
   db.bags.push(newBag);
   saveDb(db);
   res.status(201).json({ success: true, bag: newBag });
@@ -735,13 +800,12 @@ app.put('/api/user/notifications/settings', requireAuth, (req, res) => {
  * Identifies active vs non-working/inactive days.
  * Dispatches email notifications if items are missing on active days.
  */
-app.post('/api/bag/check', optionalAuth, (req, res) => {
+app.post('/api/bag/check', requireAuth, (req, res) => {
   const { bagId, scannedUids = [], source = "RC522 Proximity Tap", forceActiveOverride = false, batteryLevel = 94 } = req.body;
   const db = getDb();
 
-  // Find user (either authenticated user, or default demo user)
-  const userId = req.user ? req.user.id : (db.users[0] ? db.users[0].id : "usr_demo_01");
-  const user = db.users.find(u => u.id === userId) || db.users[0];
+  const userId = req.user.id;
+  const user = req.user;
 
   // Find bag
   let bag = null;
@@ -749,7 +813,10 @@ app.post('/api/bag/check', optionalAuth, (req, res) => {
     bag = db.bags.find(b => b.id === bagId && b.userId === userId);
   }
   if (!bag) {
-    bag = db.bags.find(b => b.userId === userId && b.isDefault) || db.bags.find(b => b.userId === userId) || db.bags[0];
+    bag = db.bags.find(b => b.userId === userId && b.isDefault) || db.bags.find(b => b.userId === userId);
+  }
+  if (!bag) {
+    return res.status(404).json({ success: false, error: "No bag found. Create a bag first." });
   }
 
   // Get user's schedule to evaluate Active Day status
@@ -789,7 +856,7 @@ app.post('/api/bag/check', optionalAuth, (req, res) => {
   // Build Scan Log
   const scanRecord = {
     id: `scan_${Date.now()}`,
-    userId: user ? user.id : "usr_demo_01",
+    userId: user.id,
     bagId: bag ? bag.id : "bag_demo_01",
     bagName: bag ? bag.name : "My Bag",
     timestamp: new Date().toISOString(),
@@ -972,17 +1039,16 @@ app.delete('/api/rfid/capture', requireAuth, (req, res) => {
 });
 
 // Hardware / ESP32 scan ingestion endpoint
-app.post('/api/hardware/scan', (req, res) => {
-  const { hardwareId, tags = [], battery = 95 } = req.body;
+app.post('/api/hardware/scan', requireDevice, (req, res) => {
+  const { tags = [], battery = 95 } = req.body;
   const db = getDb();
 
-  // Match bag by hardware ID
-  const bag = findBagForHardware(db, hardwareId) || db.bags[db.bags.length - 1];
-  if (!bag) {
-    return res.status(404).json({ success: false, error: "No bag registered for this hardware. Complete onboarding first." });
+  // The device key (checked by requireDevice) identifies the bag and its owner
+  const bag = db.bags.find(b => b.id === req.deviceBag.id);
+  const user = db.users.find(u => u.id === bag.userId);
+  if (!user) {
+    return res.status(404).json({ success: false, error: "This bag's owner no longer exists." });
   }
-
-  const user = db.users.find(u => u.id === bag.userId) || db.users[0];
 
   // Proxy to bag check engine
   const expectedItems = db.items.filter(i => i.bagId === bag.id);
@@ -1034,9 +1100,9 @@ app.post('/api/hardware/scan', (req, res) => {
 });
 
 // Get user scan history
-app.get('/api/user/scans', optionalAuth, (req, res) => {
+app.get('/api/user/scans', requireAuth, (req, res) => {
   const db = getDb();
-  const userId = req.user ? req.user.id : (db.users[0] ? db.users[0].id : null);
+  const userId = req.user.id;
   let scans = db.scans;
   if (userId) {
     scans = scans.filter(s => s.userId === userId);
@@ -1049,17 +1115,17 @@ app.get('/api/user/scans', optionalAuth, (req, res) => {
 // ----------------------------------------------------
 
 // Send explicit email alert for missing items
-app.post('/api/notifications/send-missing-alert', optionalAuth, (req, res) => {
-  const { missingItems = [], bagName = "My Bag", recipientEmail } = req.body;
+app.post('/api/notifications/send-missing-alert', requireAuth, (req, res) => {
+  const { missingItems = [], bagName = "My Bag" } = req.body;
   const db = getDb();
-  const user = req.user || db.users[0];
+  const user = req.user;
 
-  const targetEmail = recipientEmail || (user ? user.email : "user@example.com");
+  const targetEmail = user.email; // never an address from the request
   const missingList = Array.isArray(missingItems) ? missingItems.join(', ') : missingItems;
 
   const notif = {
     id: `notif_${Date.now()}`,
-    userId: user ? user.id : "usr_demo_01",
+    userId: user.id,
     type: "missing_item_alert",
     recipient: targetEmail,
     subject: `BeePack Alert: You might be forgetting something!`,
@@ -1080,9 +1146,9 @@ app.post('/api/notifications/send-missing-alert', optionalAuth, (req, res) => {
 });
 
 // Get notification history
-app.get('/api/notifications/history', optionalAuth, (req, res) => {
+app.get('/api/notifications/history', requireAuth, (req, res) => {
   const db = getDb();
-  const userId = req.user ? req.user.id : (db.users[0] ? db.users[0].id : null);
+  const userId = req.user.id;
   let notifs = db.notifications;
   if (userId) {
     notifs = notifs.filter(n => n.userId === userId);
@@ -1112,6 +1178,7 @@ function parseFirebaseToken(token) {
 // 1. POST /auth/verify & /api/auth/verify
 // Verify Firebase token, create/fetch user
 const handleAuthVerify = (req, res) => {
+  if (rejectIfDemoLoginDisabled(res)) return;
   const { idToken, email, name, username, avatar, useCase } = req.body;
   let verifiedEmail = email;
   let verifiedName = name;
@@ -1185,6 +1252,7 @@ const handleAuthVerify = (req, res) => {
       userId: user.userId,
       name: "My College Bag",
       hardwareId: "ESP32-BAG-01",
+      deviceKey: newDeviceKey(),
       isDefault: true,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
@@ -1246,6 +1314,9 @@ app.post('/api/auth/verify', handleAuthVerify);
 const handleGetUserProfile = (req, res) => {
   const { id } = req.params;
   const db = getDb();
+  if (id !== req.user.id && id !== req.user.userId) {
+    return res.status(403).json({ success: false, error: "You can only access your own profile." });
+  }
   const user = db.users.find(u => u.userId === id || u.id === id);
   if (!user) {
     return res.status(404).json({ success: false, error: "User not found" });
@@ -1282,6 +1353,9 @@ const handleUpdateUserProfile = (req, res) => {
   const { id } = req.params;
   const { name, username, avatar, useCase, day, startTime, endTime, active } = req.body;
   const db = getDb();
+  if (id !== req.user.id && id !== req.user.userId) {
+    return res.status(403).json({ success: false, error: "You can only access your own profile." });
+  }
   const user = db.users.find(u => u.userId === id || u.id === id);
   if (!user) {
     return res.status(404).json({ success: false, error: "User not found" });
@@ -1349,10 +1423,10 @@ const handleUpdateUserProfile = (req, res) => {
   });
 };
 
-app.get('/users/:id/profile', optionalAuth, handleGetUserProfile);
-app.get('/api/users/:id/profile', optionalAuth, handleGetUserProfile);
-app.put('/users/:id/profile', optionalAuth, handleUpdateUserProfile);
-app.put('/api/users/:id/profile', optionalAuth, handleUpdateUserProfile);
+app.get('/users/:id/profile', requireAuth, handleGetUserProfile);
+app.get('/api/users/:id/profile', requireAuth, handleGetUserProfile);
+app.put('/users/:id/profile', requireAuth, handleUpdateUserProfile);
+app.put('/api/users/:id/profile', requireAuth, handleUpdateUserProfile);
 
 // 3. GET /items, POST /items, PUT /items/:id, DELETE /items/:id
 const handleGetItems = (req, res) => {
@@ -1403,8 +1477,11 @@ const handleCreateItem = (req, res) => {
   }
 
   const db = getDb();
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : (db.users[0] ? db.users[0].userId : "usr_demo_01"));
-  const targetBag = db.bags.find(b => (b.userId === targetUserId && (bagId ? b.id === bagId : true))) || db.bags[0];
+  const targetUserId = req.user.userId || req.user.id;
+  const targetBag = db.bags.find(b => (b.userId === targetUserId && (bagId ? b.id === bagId : true)));
+  if (!targetBag) {
+    return res.status(404).json({ success: false, error: "Bag not found for this user." });
+  }
 
   const cleanUid = (rfidUid || `TAG_${crypto.randomBytes(4).toString('hex').toUpperCase()}`)
     .trim().toUpperCase().replace(/[^0-9A-F]/g, '');
@@ -1462,7 +1539,7 @@ const handleUpdateItem = (req, res) => {
   const { id } = req.params;
   const { name, rfidUid, type, status, category, importance } = req.body;
   const db = getDb();
-  const item = db.items.find(i => i.itemId === id || i.id === id);
+  const item = db.items.find(i => i.userId === req.user.id && (i.itemId === id || i.id === id));
   if (!item) {
     return res.status(404).json({ success: false, error: "Item not found" });
   }
@@ -1520,7 +1597,7 @@ const handleUpdateItem = (req, res) => {
 const handleDeleteItem = (req, res) => {
   const { id } = req.params;
   const db = getDb();
-  const index = db.items.findIndex(i => i.itemId === id || i.id === id);
+  const index = db.items.findIndex(i => i.userId === req.user.id && (i.itemId === id || i.id === id));
   if (index === -1) {
     return res.status(404).json({ success: false, error: "Item not found" });
   }
@@ -1534,10 +1611,10 @@ const handleDeleteItem = (req, res) => {
   res.json({ success: true, message: `Item ${removedItem.name} deleted successfully` });
 };
 
-app.get('/items', optionalAuth, handleGetItems);
-app.post('/items', optionalAuth, handleCreateItem);
-app.put('/items/:id', optionalAuth, handleUpdateItem);
-app.delete('/items/:id', optionalAuth, handleDeleteItem);
+app.get('/items', requireAuth, handleGetItems);
+app.post('/items', requireAuth, handleCreateItem);
+app.put('/items/:id', requireAuth, handleUpdateItem);
+app.delete('/items/:id', requireAuth, handleDeleteItem);
 
 // 4. POST /rfid/register & /api/rfid/register
 const handleRfidRegister = (req, res) => {
@@ -1552,7 +1629,7 @@ const handleRfidRegister = (req, res) => {
   }
 
   const db = getDb();
-  const item = db.items.find(i => i.itemId === itemId || i.id === itemId);
+  const item = db.items.find(i => i.userId === req.user.id && (i.itemId === itemId || i.id === itemId));
   if (!item) {
     return res.status(404).json({ success: false, error: "Item not found." });
   }
@@ -1575,8 +1652,8 @@ const handleRfidRegister = (req, res) => {
   });
 };
 
-app.post('/rfid/register', handleRfidRegister);
-app.post('/api/rfid/register', handleRfidRegister);
+app.post('/rfid/register', requireAuth, handleRfidRegister);
+app.post('/api/rfid/register', requireAuth, handleRfidRegister);
 
 // 5. POST /rfid/scan & /api/rfid/scan
 // Hardware scan ingestion endpoint (ESP32 sends { uid, timestamp })
@@ -1589,7 +1666,9 @@ const handleRfidScan = (req, res) => {
 
   const cleanUid = String(uid).trim().toUpperCase().replace(/[^0-9A-F]/g, '');
   const db = getDb();
-  const item = db.items.find(i => (i.rfidUid || '').toUpperCase() === cleanUid);
+  // Only items belonging to the scanning bag's owner can match
+  const ownerId = req.deviceBag.userId;
+  const item = db.items.find(i => i.userId === ownerId && (i.rfidUid || '').toUpperCase() === cleanUid);
 
   const scanTimestamp = timestamp || new Date().toISOString();
 
@@ -1667,13 +1746,13 @@ const handleRfidScan = (req, res) => {
   });
 };
 
-app.post('/rfid/scan', handleRfidScan);
-app.post('/api/rfid/scan', handleRfidScan);
+app.post('/rfid/scan', requireDevice, handleRfidScan);
+app.post('/api/rfid/scan', requireDevice, handleRfidScan);
 
 // 6. POST /bag/event & /api/bag/event
 // Hardware sends { event: OPEN/CLOSE, timestamp }
 const handleBagEvent = (req, res) => {
-  const { event, timestamp, hardwareId, userId } = req.body;
+  const { event, timestamp, hardwareId } = req.body;
   if (!event) {
     return res.status(400).json({ success: false, error: "Event ('OPEN' or 'CLOSE') is required." });
   }
@@ -1684,13 +1763,12 @@ const handleBagEvent = (req, res) => {
   const eventTimestamp = timestamp || new Date().toISOString();
 
   const db = getDb();
-  let targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : null);
-
-  const bag = findBagForHardware(db, hardwareId, targetUserId);
-
-  if (!targetUserId) {
-    targetUserId = bag ? bag.userId : (db.users[0] ? db.users[0].userId : "usr_demo_01");
-  }
+  // From the ESP32: the device key identifies the bag. From the app: the
+  // signed-in user (requireAuth already rejected any other userId).
+  const bag = req.deviceBag
+    ? db.bags.find(b => b.id === req.deviceBag.id)
+    : findBagForHardware(db, hardwareId, req.user.userId || req.user.id);
+  const targetUserId = req.deviceBag ? req.deviceBag.userId : (req.user.userId || req.user.id);
 
   // Write Activity
   const activityRecord = {
@@ -1729,8 +1807,8 @@ const handleBagEvent = (req, res) => {
   });
 };
 
-app.post('/bag/event', optionalAuth, handleBagEvent);
-app.post('/api/bag/event', optionalAuth, handleBagEvent);
+app.post('/bag/event', requireUserOrDevice, handleBagEvent);
+app.post('/api/bag/event', requireUserOrDevice, handleBagEvent);
 
 // 7. Reminders: POST /reminders, GET /reminders, DELETE /reminders/:id, POST /reminders/:id/trigger
 const handleCreateReminder = (req, res) => {
@@ -1745,8 +1823,11 @@ const handleCreateReminder = (req, res) => {
   }
 
   const db = getDb();
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : (db.users[0] ? db.users[0].userId : "usr_demo_01"));
-  const item = itemId ? db.items.find(i => i.itemId === itemId || i.id === itemId) : null;
+  const targetUserId = req.user.userId || req.user.id;
+  const item = itemId ? db.items.find(i => i.userId === req.user.id && (i.itemId === itemId || i.id === itemId)) : null;
+  if (itemId && !item) {
+    return res.status(404).json({ success: false, error: "Item not found." });
+  }
 
   const reminderId = `rem_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const reminderRecord = {
@@ -1794,7 +1875,7 @@ const handleCreateReminder = (req, res) => {
 const handleGetReminders = (req, res) => {
   const { userId, status } = req.query;
   const db = getDb();
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : null);
+  const targetUserId = req.user.userId || req.user.id;
 
   let reminders = db.reminders || [];
   if (targetUserId) {
@@ -1819,7 +1900,7 @@ const handleGetReminders = (req, res) => {
 const handleDeleteReminder = (req, res) => {
   const { id } = req.params;
   const db = getDb();
-  const index = (db.reminders || []).findIndex(r => r.reminderId === id || r.id === id);
+  const index = (db.reminders || []).findIndex(r => r.userId === req.user.id && (r.reminderId === id || r.id === id));
   if (index === -1) {
     return res.status(404).json({ success: false, error: "Reminder not found" });
   }
@@ -1833,7 +1914,7 @@ const handleDeleteReminder = (req, res) => {
 const handleTriggerReminder = (req, res) => {
   const { id } = req.params;
   const db = getDb();
-  const reminder = (db.reminders || []).find(r => r.reminderId === id || r.id === id);
+  const reminder = (db.reminders || []).find(r => r.userId === req.user.id && (r.reminderId === id || r.id === id));
   if (!reminder) {
     return res.status(404).json({ success: false, error: "Reminder not found" });
   }
@@ -1865,22 +1946,22 @@ const handleTriggerReminder = (req, res) => {
   });
 };
 
-app.post('/reminders', optionalAuth, handleCreateReminder);
-app.post('/api/reminders', optionalAuth, handleCreateReminder);
-app.get('/reminders', optionalAuth, handleGetReminders);
-app.get('/api/reminders', optionalAuth, handleGetReminders);
-app.delete('/reminders/:id', optionalAuth, handleDeleteReminder);
-app.delete('/api/reminders/:id', optionalAuth, handleDeleteReminder);
-app.post('/reminders/:id/trigger', optionalAuth, handleTriggerReminder);
-app.post('/api/reminders/:id/trigger', optionalAuth, handleTriggerReminder);
+app.post('/reminders', requireAuth, handleCreateReminder);
+app.post('/api/reminders', requireAuth, handleCreateReminder);
+app.get('/reminders', requireAuth, handleGetReminders);
+app.get('/api/reminders', requireAuth, handleGetReminders);
+app.delete('/reminders/:id', requireAuth, handleDeleteReminder);
+app.delete('/api/reminders/:id', requireAuth, handleDeleteReminder);
+app.post('/reminders/:id/trigger', requireAuth, handleTriggerReminder);
+app.post('/api/reminders/:id/trigger', requireAuth, handleTriggerReminder);
 
 // 7b. Email Notifications Outbox & Testing APIs
-app.get('/api/emails', optionalAuth, (req, res) => {
+app.get('/api/emails', requireAuth, (req, res) => {
   const db = getDb();
   let emails = db.sentEmails || [];
   const targetUserId = req.user ? (req.user.userId || req.user.id) : null;
   if (targetUserId) {
-    emails = emails.filter(e => e.userId === targetUserId || !e.userId);
+    emails = emails.filter(e => e.userId === targetUserId);
   }
   const { type } = req.query;
   if (type) {
@@ -1889,9 +1970,9 @@ app.get('/api/emails', optionalAuth, (req, res) => {
   res.json({ success: true, count: emails.length, emails });
 });
 
-app.get('/api/emails/:id', optionalAuth, (req, res) => {
+app.get('/api/emails/:id', requireAuth, (req, res) => {
   const db = getDb();
-  const email = (db.sentEmails || []).find(e => e.id === req.params.id);
+  const email = (db.sentEmails || []).find(e => e.id === req.params.id && e.userId === req.user.id);
   if (!email) {
     return res.status(404).json({ success: false, error: "Email not found" });
   }
@@ -1902,22 +1983,22 @@ app.get('/api/emails/:id', optionalAuth, (req, res) => {
   res.json({ success: true, email });
 });
 
-app.post('/api/emails/test', optionalAuth, async (req, res) => {
+app.post('/api/emails/test', requireAuth, async (req, res) => {
   try {
-    const { type = 'BAG_OPENED', recipient } = req.body;
+    const { type = 'BAG_OPENED' } = req.body;
     const db = getDb();
-    const user = req.user || db.users[0];
-    const to = recipient || (user ? user.email : 'murtazajamali07@gmail.com');
-    const userName = user ? user.name : 'Murtaza Jamali';
-    const bag = (db.bags && db.bags[0]) || { name: 'My College Bag', hardwareId: 'ESP32-BAG-01' };
+    const user = req.user;
+    const to = user.email; // test emails only ever go to the signed-in user
+    const userName = user.name;
+    const bag = db.bags.find(b => b.userId === user.id) || { name: 'My Bag', hardwareId: '' };
 
     let result;
     if (type === 'BAG_CLOSED') {
-      result = await sendBagClosedEmail({ to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
+      result = await sendBagClosedEmail({ userId: user.id, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
     } else if (type === 'REMINDER' || type === 'REMINDER_FIRED') {
-      result = await sendReminderEmail({ to, userName, itemName: 'Laptop Charger', reminderMessage: 'Pack charger before leaving for evening lab!', dueTime: new Date().toISOString(), bagName: bag.name });
+      result = await sendReminderEmail({ userId: user.id, to, userName, itemName: 'Laptop Charger', reminderMessage: 'Pack charger before leaving for evening lab!', dueTime: new Date().toISOString(), bagName: bag.name });
     } else {
-      result = await sendBagOpenedEmail({ to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
+      result = await sendBagOpenedEmail({ userId: user.id, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
     }
 
     res.json({ success: true, message: `Test email (${type}) sent successfully to ${to}`, email: result });
@@ -1930,7 +2011,7 @@ app.post('/api/emails/test', optionalAuth, async (req, res) => {
 const handleGetActivity = (req, res) => {
   const { userId, limit = 50, type } = req.query;
   const db = getDb();
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : null);
+  const targetUserId = req.user.userId || req.user.id;
 
   let activities = db.activities || [];
   if (targetUserId) {
@@ -1955,13 +2036,13 @@ const handleGetActivity = (req, res) => {
   res.json({ success: true, activities: sliced });
 };
 
-app.get('/activity', optionalAuth, handleGetActivity);
-app.get('/api/activity', optionalAuth, handleGetActivity);
+app.get('/activity', requireAuth, handleGetActivity);
+app.get('/api/activity', requireAuth, handleGetActivity);
 
 // 9. GET & PUT /notifications/settings
 const handleGetNotificationSettings = (req, res) => {
   const { userId } = req.query;
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : "usr_demo_01");
+  const targetUserId = req.user.userId || req.user.id;
   const db = getDb();
   let settings = (db.notificationSettings || []).find(n => n.userId === targetUserId);
 
@@ -1988,7 +2069,7 @@ const handleGetNotificationSettings = (req, res) => {
 
 const handleUpdateNotificationSettings = (req, res) => {
   const { userId, emailEnabled, pushEnabled, notifyOnMissing, notifyOnBagEvents, notifyOnItemRemoved, notifyOnReminders } = req.body;
-  const targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : "usr_demo_01");
+  const targetUserId = req.user.userId || req.user.id;
   const db = getDb();
   let settings = (db.notificationSettings || []).find(n => n.userId === targetUserId);
 
@@ -2021,10 +2102,10 @@ const handleUpdateNotificationSettings = (req, res) => {
   res.json({ success: true, settings });
 };
 
-app.get('/notifications/settings', optionalAuth, handleGetNotificationSettings);
-app.get('/api/notifications/settings', optionalAuth, handleGetNotificationSettings);
-app.put('/notifications/settings', optionalAuth, handleUpdateNotificationSettings);
-app.put('/api/notifications/settings', optionalAuth, handleUpdateNotificationSettings);
+app.get('/notifications/settings', requireAuth, handleGetNotificationSettings);
+app.get('/api/notifications/settings', requireAuth, handleGetNotificationSettings);
+app.put('/notifications/settings', requireAuth, handleUpdateNotificationSettings);
+app.put('/api/notifications/settings', requireAuth, handleUpdateNotificationSettings);
 
 // 10. Interactive API Documentation & Postman Export
 app.get('/docs/postman', (req, res) => {
@@ -2259,30 +2340,37 @@ app.get('/docs', (req, res) => {
 // LEGACY BACKWARD COMPATIBILITY (Landing page demo)
 // ----------------------------------------------------
 
+// Public reachability check (used by the app's "Test Connection")
+app.get('/api/health', (req, res) => {
+  res.json({ success: true, service: 'beepack', time: new Date().toISOString() });
+});
+
 app.get('/api/lists', (req, res) => {
   const db = getDb();
   res.json({ success: true, lists: db.lists || [] });
 });
 
-app.get('/api/items', (req, res) => {
+app.get('/api/items', requireAuth, (req, res) => {
   return handleGetItems(req, res);
 });
 
-app.get('/api/scans', (req, res) => {
+app.get('/api/scans', requireAuth, (req, res) => {
   const db = getDb();
-  res.json({ success: true, scans: (db.scans || []).slice(0, 20) });
+  res.json({ success: true, scans: (db.scans || []).filter(s => s.userId === req.user.id).slice(0, 20) });
 });
 
-app.post('/api/scans', (req, res) => {
+app.post('/api/scans', requireAuth, (req, res) => {
   // Proxy to /api/bag/check
   req.url = '/api/bag/check';
   return app._router.handle(req, res);
 });
 
-app.get('/api/analytics', (req, res) => {
+app.get('/api/analytics', requireAuth, (req, res) => {
   const db = getDb();
-  const totalScans = db.scans.length;
-  const perfectScans = db.scans.filter(s => s.isAllPresent).length;
+  const uid = req.user.id;
+  const scans = db.scans.filter(s => s.userId === uid);
+  const totalScans = scans.length;
+  const perfectScans = scans.filter(s => s.isAllPresent).length;
 
   res.json({
     success: true,
@@ -2290,15 +2378,19 @@ app.get('/api/analytics', (req, res) => {
       total_scans: totalScans,
       perfect_scans: perfectScans,
       overall_readiness_pct: totalScans > 0 ? Math.round((perfectScans / totalScans) * 100) : 100,
-      total_tracked_items: db.items.length,
-      total_bags: db.bags.length,
-      last_scan: db.scans[0] || null
+      total_tracked_items: db.items.filter(i => i.userId === uid).length,
+      total_bags: db.bags.filter(b => b.userId === uid).length,
+      last_scan: scans[0] || null
     }
   });
 });
 
 // Reset database
+// Wipes all data, so it only exists when explicitly enabled (tests / local dev)
 app.post('/api/reset-db', (req, res) => {
+  if (process.env.ALLOW_DB_RESET !== 'true') {
+    return res.status(404).json({ success: false, error: "Not found" });
+  }
   saveDb(JSON.parse(JSON.stringify(DEFAULT_SEED_DATA)));
   sessions.clear();
   res.json({ success: true, message: "Database reset to defaults" });

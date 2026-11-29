@@ -5,6 +5,7 @@
  */
 
 process.env.PAIRING_WINDOW_MS = '1500'; // short window so expiry can be tested
+require('./test_helpers'); // throwaway database; must load before ./server
 const http = require('http');
 const { app } = require('./server');
 
@@ -12,11 +13,11 @@ const PORT = 3002;
 const HW = `ESP32-PAIR-TEST-${Date.now()}`;
 let testServer;
 
-function request(method, path, body = null, token = null) {
+function request(method, path, body = null, token = null, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       method, hostname: '127.0.0.1', port: PORT, path,
-      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extraHeaders }
     }, (res) => {
       let data = '';
       res.on('data', (c) => { data += c; });
@@ -39,7 +40,8 @@ function assert(condition, message) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const scan = (tags) => request('POST', '/api/hardware/scan', { hardwareId: HW, tags });
+let deviceKey = null; // set once the test bag exists
+const scan = (tags) => request('POST', '/api/hardware/scan', { hardwareId: HW, tags }, null, { 'X-Device-Key': deviceKey });
 
 async function login(email) {
   const res = await request('POST', '/api/auth/google', { email, name: 'Pairing Tester' });
@@ -54,6 +56,7 @@ async function run() {
 
   // Setup: bag on our test hardware, one unpaired item, one paired item
   await request('POST', '/api/onboarding/bag', { name: 'Pairing Bag', hardwareId: HW }, token);
+  deviceKey = (await request('GET', '/api/user/bags', null, token)).body.bags.find((b) => b.hardwareId === HW).deviceKey;
   const x = (await request('POST', '/api/user/items', { name: 'Laptop' }, token)).body.item;
   const y = (await request('POST', '/api/user/items', { name: 'Keys', rfidUid: 'AAAA0001' }, token)).body.item;
   assert(x && x.rfidPairedAt === null, 'Item created without a UID is not marked paired');

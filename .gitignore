@@ -4,3 +4,8 @@ node_modules/
 .env
 .pio/
 .vscode/
+
+# Runtime data: created on first start (demo seed in development, empty in
+# production). Never commit real users' data or sessions.
+database/data/*.json
+database/data/*.tmp

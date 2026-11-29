@@ -1,8 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const DB_DIR = path.join(__dirname, 'data');
-const DB_FILE = path.join(DB_DIR, 'bag_database.json');
+// BEEPACK_DB_FILE lets tests (and deployments) use their own database file.
+const DB_FILE = process.env.BEEPACK_DB_FILE || path.join(__dirname, 'data', 'bag_database.json');
+const DB_DIR = path.dirname(DB_FILE);
 
 const DEFAULT_SEED_DATA = {
   users: [
@@ -220,12 +221,32 @@ const DEFAULT_SEED_DATA = {
   ]
 };
 
+// Production starts with no demo users/bags; development keeps the demo seed.
+function initialData() {
+  if (process.env.NODE_ENV === 'production') {
+    const empty = {};
+    Object.keys(DEFAULT_SEED_DATA).forEach((key) => {
+      empty[key] = key === 'lists' ? DEFAULT_SEED_DATA.lists : [];
+    });
+    return empty;
+  }
+  return DEFAULT_SEED_DATA;
+}
+
+// Write to a temp file, then rename over the real one: a crash mid-write can
+// no longer leave a half-written (corrupt) database.
+function writeFileAtomic(file, text) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, 'utf-8');
+  fs.renameSync(tmp, file);
+}
+
 function initDb() {
   if (!fs.existsSync(DB_DIR)) {
     fs.mkdirSync(DB_DIR, { recursive: true });
   }
   if (!fs.existsSync(DB_FILE)) {
-    fs.writeFileSync(DB_FILE, JSON.stringify(DEFAULT_SEED_DATA, null, 2), 'utf-8');
+    writeFileAtomic(DB_FILE, JSON.stringify(initialData(), null, 2));
   }
 }
 
@@ -273,18 +294,22 @@ function getDb() {
 
     return data;
   } catch (err) {
-    console.error("Error reading database file, returning seed data fallback:", err);
-    return JSON.parse(JSON.stringify(DEFAULT_SEED_DATA));
+    // Never fall back to seed data here: the next save would overwrite every
+    // user's real data with it. Fail the request and leave the file for repair.
+    console.error(`!! Database file ${DB_FILE} could not be read. Fix or restore it; it was NOT overwritten.`, err.message);
+    throw new Error('Database unavailable');
   }
 }
 
 function saveDb(data) {
   initDb();
-  fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  writeFileAtomic(DB_FILE, JSON.stringify(data, null, 2));
 }
 
 module.exports = {
   getDb,
   saveDb,
+  writeFileAtomic,
+  DB_FILE,
   DEFAULT_SEED_DATA
 };

@@ -1,72 +1,68 @@
+/**
+ * Legacy API checks (lists, items, scans, analytics) against an in-process
+ * server with a throwaway database. All but /api/lists require sign-in.
+ */
+const { startServer } = require('./test_helpers');
 const http = require('http');
 
-const BASE_URL = 'http://localhost:3000';
+const PORT = 3011;
 
-function request(method, path, data = null) {
+function request(method, path, data = null, token = null) {
   return new Promise((resolve, reject) => {
-    const url = new URL(path, BASE_URL);
-    const options = {
-      method,
-      hostname: url.hostname,
-      port: url.port,
-      path: url.pathname + url.search,
-      headers: {
-        'Content-Type': 'application/json'
-      }
-    };
-
-    const req = http.request(options, (res) => {
+    const req = http.request({
+      method, hostname: '127.0.0.1', port: PORT, path,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+    }, (res) => {
       let body = '';
-      res.on('data', chunk => body += chunk);
+      res.on('data', chunk => { body += chunk; });
       res.on('end', () => {
-        try {
-          resolve({ status: res.statusCode, data: JSON.parse(body) });
-        } catch (e) {
-          resolve({ status: res.statusCode, raw: body });
-        }
+        try { resolve({ status: res.statusCode, data: JSON.parse(body) }); } catch (e) { resolve({ status: res.statusCode, raw: body }); }
       });
     });
-
     req.on('error', reject);
-
-    if (data) {
-      req.write(JSON.stringify(data));
-    }
+    if (data) req.write(JSON.stringify(data));
     req.end();
   });
 }
 
-async function runTests() {
-  console.log('--- Starting API Integration Tests ---');
-
-  try {
-    // 1. Test GET /api/lists
-    const listsRes = await request('GET', '/api/lists');
-    console.log(`[PASS] GET /api/lists: status ${listsRes.status}, count: ${listsRes.data.lists.length}`);
-
-    // 2. Test GET /api/items
-    const itemsRes = await request('GET', '/api/items?list_id=list-college');
-    console.log(`[PASS] GET /api/items: status ${itemsRes.status}, college items: ${itemsRes.data.items.length}`);
-
-    // 3. Test POST /api/scans with missing item
-    const scanRes = await request('POST', '/api/scans', {
-      list_id: 'list-college',
-      scanned_uids: ['E2801160', '04A23B9F', 'A1B2C3D4'], // 3 of 7 items
-      source: 'Test Runner',
-      battery_level: 91
-    });
-    console.log(`[PASS] POST /api/scans (missing items): status ${scanRes.status}, present: ${scanRes.data.summary.present}/${scanRes.data.summary.total}, missing: ${scanRes.data.summary.missing}`);
-
-    // 4. Test GET /api/analytics
-    const analyticsRes = await request('GET', '/api/analytics');
-    console.log(`[PASS] GET /api/analytics: status ${analyticsRes.status}, readiness: ${analyticsRes.data.analytics.overall_readiness_pct}%`);
-
-    console.log('--- All API Tests Succeeded! ---');
-  } catch (err) {
-    console.error('[FAIL] Test error:', err.message);
+function check(condition, message) {
+  if (!condition) {
+    console.error(`[FAIL] ${message}`);
     process.exit(1);
   }
+  console.log(`[PASS] ${message}`);
 }
 
-// Execute tests
-runTests();
+async function runTests() {
+  const server = await startServer(PORT);
+  console.log('--- Starting API Integration Tests ---');
+
+  // Sign in as the seeded demo user
+  const login = await request('POST', '/api/auth/google', { email: 'alex.rivera@example.com', name: 'Alex Rivera' });
+  check(login.status === 200 && login.data.token, 'Demo user signs in');
+  const token = login.data.token;
+
+  const listsRes = await request('GET', '/api/lists');
+  check(listsRes.status === 200 && Array.isArray(listsRes.data.lists), `GET /api/lists: ${listsRes.data.lists.length} list(s)`);
+
+  const itemsRes = await request('GET', '/api/items?list_id=list-college', null, token);
+  check(itemsRes.status === 200 && itemsRes.data.items.length > 0, `GET /api/items: ${itemsRes.data.items.length} items`);
+  check(itemsRes.data.items.every(i => i.userId === login.data.user.id), 'GET /api/items only returns the signed-in user\'s items');
+
+  const scanRes = await request('POST', '/api/scans', { scannedUids: ['E2801160', '5D88C94B'], source: 'Test Runner' }, token);
+  check(scanRes.status === 200 && scanRes.data.summary, `POST /api/scans: present ${scanRes.data.summary.present}/${scanRes.data.summary.total}, missing ${scanRes.data.summary.missing}`);
+
+  const analyticsRes = await request('GET', '/api/analytics', null, token);
+  check(analyticsRes.status === 200 && typeof analyticsRes.data.analytics.overall_readiness_pct === 'number', `GET /api/analytics: readiness ${analyticsRes.data.analytics.overall_readiness_pct}%`);
+
+  const unauth = await request('GET', '/api/analytics');
+  check(unauth.status === 401, 'GET /api/analytics without sign-in is rejected (401)');
+
+  console.log('--- All API Tests Succeeded! ---');
+  server.close();
+}
+
+runTests().then(() => process.exit(0)).catch((err) => {
+  console.error('[FAIL] Test error:', err.message);
+  process.exit(1);
+});

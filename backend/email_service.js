@@ -130,7 +130,7 @@ async function sendEmail({ to, subject, html, text, type = "GENERAL", userId = n
 
   const emailRecord = {
     id: emailId,
-    userId: userId || "usr_demo_01",
+    userId: userId || null, // never file an email under someone else (e.g. the demo user)
     type,
     from: SMTP_CONFIG.from,
     to: to || "user@example.com",

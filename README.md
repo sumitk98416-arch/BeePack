@@ -44,13 +44,34 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ### 3. Run Automated Tests
 ```bash
-# Run API & End-to-End Flow Tests
+# Run every test suite (each uses its own throwaway database)
 npm test
-# or
+# or one suite
+npm run test:api
 npm run test:v2
 npm run test:person2
-npm run test:pairing   # RFID tag pairing
+npm run test:pairing    # RFID tag pairing
+npm run test:security   # auth, data isolation, device keys
 ```
+
+---
+
+## 🔐 Security & Configuration
+
+- **Sign-in.** In development, sign-in is email-only (no password; any email works) so the demo is easy to run. **This is not secure.** With `NODE_ENV=production` it is switched off and returns *"Sign-in isn't available yet"* until real Google sign-in is set up. `ALLOW_DEMO_LOGIN=true` turns it back on explicitly; don't do that for real users.
+- **Your data only.** Every user-data API needs `Authorization: Bearer <token>`, and a user can only read or change their own items, bags, reminders, emails, activity and profile.
+- **ESP32 device keys.** Each bag has a secret device key and the ESP32 sends it as `X-Device-Key`. The key also tells the server which bag (and owner) a scan belongs to. Find it in the app under **Settings → Device & server → Bag devices**, then put it on the device (see [esp32/README.md](esp32/README.md)). **New key** replaces it; the old one stops working.
+- **Data.** Stored in `database/data/bag_database.json` (not in git). It is created on first start: demo data in development, empty in production. Writes are atomic, and a damaged file is never overwritten with demo data. Sessions are kept in `database/data/sessions.json` (only hashes of tokens), so restarting the server doesn't sign anyone out.
+
+| Variable | Default | Purpose |
+|:---|:---|:---|
+| `PORT` | `3000` | Server port |
+| `NODE_ENV` | — | `production` disables demo sign-in and starts with an empty database |
+| `ALLOW_DEMO_LOGIN` | — | `true` re-enables email-only sign-in in production (not recommended) |
+| `ALLOW_DB_RESET` | — | `true` enables `POST /api/reset-db` (wipes all data; tests only) |
+| `BEEPACK_DB_FILE` | `database/data/bag_database.json` | Database file location |
+| `BEEPACK_SESSIONS_FILE` | next to the database | Sessions file location |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | — | Real email delivery (otherwise emails are only recorded) |
 
 ---
 
@@ -58,7 +79,7 @@ npm run test:pairing   # RFID tag pairing
 
 Each item is linked to the UID of the RFID tag stuck on it. Items start with a demo UID and show **Not paired** until you pair a real tag.
 
-1. Connect the app to the server the ESP32 posts to (**Settings → Device & Server**). The web app served by `npm start` is already connected.
+1. Connect the app to the server the ESP32 posts to (**Settings → Device & server**; the web app served by `npm start` is already connected), and make sure the ESP32 has its bag's device key (see Security above).
 2. Tap **Pair Tag** on an item (onboarding step 5, or **Settings → Bags & RFID Items**). Adding an item there goes straight to pairing.
 3. Hold the item's tag against the bag's reader and press the bag's scan button (BOOT) within 60 seconds.
 4. The scan must contain exactly one tag that isn't paired yet. Already-paired tags in the bag are ignored. The bag beeps green when the tag is paired, red if it should be retried (no new tag, or more than one).

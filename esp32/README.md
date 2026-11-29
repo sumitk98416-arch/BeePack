@@ -6,9 +6,21 @@ This directory contains the ESP32 embedded software for the BeePack Smart Backpa
 
 Each sketch is in its own folder (Arduino IDE requires the folder name to match the `.ino`).
 
-1. **`smart_bag_wifi/smart_bag_wifi.ino`**: Wi-Fi firmware used with the mobile app. Sends scans and zipper events to the Node server. Set Wi-Fi and server URL over Serial (`WIFI:<ssid>|<password>`, `SERVER:<http://ip:3000>`) or via the `BeePack-Setup` access point at 192.168.4.1. In the app, set the same URL under **Settings → Device & Server**.
+1. **`smart_bag_wifi/smart_bag_wifi.ino`**: Wi-Fi firmware used with the mobile app. Sends scans and zipper events to the Node server. Set Wi-Fi, server URL and device key over Serial (`WIFI:<ssid>|<password>`, `SERVER:<http://ip:3000>`, `KEY:<device key>`) or via the `BeePack-Setup` access point at 192.168.4.1. In the app, set the same URL under **Settings → Device & Server**.
 2. **`smart_bag_firmware/smart_bag_firmware.ino`**: BLE firmware with GATT server, MFRC522 multi-tag scanning loop, reed switch trigger, buzzer & LED control. Web Bluetooth only works in desktop Chrome/Edge, not inside the mobile app.
 3. **`uid_scanner_test/uid_scanner_test.ino`**: Simple diagnostic sketch to scan RFID stickers/cards and print their exact HEX UIDs over Serial Monitor.
+
+---
+
+## Device Key (required)
+
+The server only accepts scans and zipper events from a device that sends its bag's key.
+
+1. In the BeePack app open **Settings → Device & server → Bag devices** and copy the key for this bag (it starts with `dk_`).
+2. Put it on the ESP32, either:
+   - over USB: open the Serial Monitor (115200 baud) and send `KEY:<the key>`, or
+   - on the setup page: join the `BeePack-Setup` Wi-Fi, open `192.168.4.1` and paste it into **Device Key**.
+3. Send `STATUS`: it should show `Key=set`. If the server answers `401`, the key is missing or was replaced in the app; copy the current one and repeat.
 
 ---
 

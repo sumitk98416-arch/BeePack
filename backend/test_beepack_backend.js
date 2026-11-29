@@ -13,6 +13,7 @@
  * 10. GET /docs & GET /docs/postman (API documentation and Postman export)
  */
 
+require('./test_helpers'); // throwaway database; must load before ./server
 const http = require('http');
 const { app, server } = require('./server');
 const { checkPendingReminders } = require('./reminder_scheduler');
@@ -20,7 +21,7 @@ const { checkPendingReminders } = require('./reminder_scheduler');
 const PORT = 3001;
 let testServer;
 
-function request(method, path, body = null, token = null) {
+function request(method, path, body = null, token = null, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const options = {
       method,
@@ -29,7 +30,8 @@ function request(method, path, body = null, token = null) {
       path,
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+        ...extraHeaders
       }
     };
 
@@ -96,6 +98,12 @@ async function runTests() {
 
     const authToken = authRes.body.token;
     const userId = authRes.body.user.userId;
+
+    // The ESP32 authenticates with its bag's device key
+    const bagsRes = await request('GET', '/api/user/bags', null, authToken);
+    const deviceKey = bagsRes.body.bags && bagsRes.body.bags[0] && bagsRes.body.bags[0].deviceKey;
+    assert(typeof deviceKey === 'string' && deviceKey.startsWith('dk_'), "User's bag has a device key");
+    const device = { 'X-Device-Key': deviceKey };
 
     // 2. Test GET & PUT /users/:id/profile
     console.log('\n--- 2. Testing /users/:id/profile (GET & PUT) ---');
@@ -171,7 +179,7 @@ async function runTests() {
     const rfidRegRes = await request('POST', '/rfid/register', {
       itemId: itemId1,
       rfidUid: "AABBCCDDEE"
-    });
+    }, authToken);
     assert(rfidRegRes.status === 200, "POST /rfid/register returns HTTP 200");
     assert(rfidRegRes.body.item.rfidUid === "AABBCCDDEE", "RFID UID successfully linked to item");
 
@@ -182,7 +190,7 @@ async function runTests() {
       uid: "AABBCCDDEE",
       timestamp: new Date().toISOString(),
       hardwareId: "ESP32-BAG-01"
-    });
+    }, null, device);
 
     assert(scanOutRes.status === 200, "POST /rfid/scan returned HTTP 200");
     assert(scanOutRes.body.recognized === true, "RFID tag recognized");
@@ -196,7 +204,7 @@ async function runTests() {
       uid: "AABBCCDDEE",
       timestamp: new Date().toISOString(),
       hardwareId: "ESP32-BAG-01"
-    });
+    }, null, device);
 
     assert(scanInRes.status === 200, "POST /rfid/scan returned HTTP 200");
     assert(scanInRes.body.transition.from === "REMOVED", "Previous state was REMOVED");
@@ -207,8 +215,10 @@ async function runTests() {
     // 5c. Unregistered scan test
     const unregScan = await request('POST', '/rfid/scan', {
       uid: "9999999999"
-    });
+    }, null, device);
     assert(unregScan.body.recognized === false, "Unrecognized UID handled gracefully");
+    const noKeyScan = await request('POST', '/rfid/scan', { uid: "AABBCCDDEE" });
+    assert(noKeyScan.status === 401, "POST /rfid/scan without a device key is rejected (401)");
 
     // 6. Test POST /bag/event (Hardware ESP32 Bag Open/Close Events)
     console.log('\n--- 6. Testing /bag/event (Hardware ESP32 Bag Zipper Events) ---');
@@ -217,7 +227,7 @@ async function runTests() {
       event: "OPEN",
       timestamp: new Date().toISOString(),
       hardwareId: "ESP32-BAG-01"
-    });
+    }, null, device);
 
     assert(bagOpenRes.status === 200, "POST /bag/event (OPEN) returned HTTP 200");
     assert(bagOpenRes.body.event === "BAG_OPENED", "Normalized event is BAG_OPENED");
@@ -228,7 +238,7 @@ async function runTests() {
       event: "CLOSE",
       timestamp: new Date().toISOString(),
       hardwareId: "ESP32-BAG-01"
-    });
+    }, null, device);
 
     assert(bagCloseRes.status === 200, "POST /bag/event (CLOSE) returned HTTP 200");
     assert(bagCloseRes.body.event === "BAG_CLOSED", "Normalized event is BAG_CLOSED");
