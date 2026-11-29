@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Remembering Bag</string>
-    <string name="title_activity_main">Remembering Bag</string>
+    <string name="app_name">BeePack</string>
+    <string name="title_activity_main">BeePack</string>
     <string name="package_name">com.beepack.rememberingbag</string>
     <string name="custom_url_scheme">com.beepack.rememberingbag</string>
 </resources>

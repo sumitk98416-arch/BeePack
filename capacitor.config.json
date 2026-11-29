@@ -1,6 +1,6 @@
 {
   "appId": "com.beepack.rememberingbag",
-  "appName": "Remembering Bag",
+  "appName": "BeePack",
   "webDir": "frontend",
   "server": {
     "androidScheme": "https",

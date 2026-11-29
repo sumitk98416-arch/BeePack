@@ -1,6 +1,6 @@
-# Smart Remembering Backpack — Hardware Wiring & Assembly Guide
+# BeePack Smart Backpack — Hardware Wiring & Assembly Guide
 
-This document details the circuit schematic, pin mapping, power architecture, and physical installation guidelines for building the **Smart Remembering Backpack**.
+This document details the circuit schematic, pin mapping, power architecture, and physical installation guidelines for building the **BeePack Smart Backpack**.
 
 ---
 

@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — Google Authentication & Session Manager
+ * BeePack v2 — Google Authentication & Session Manager
  * Provides genuine Google Account Sign-In and account switching
  * without triggering Google OAuth 401 invalid_client errors.
  */

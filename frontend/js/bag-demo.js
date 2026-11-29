@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Interactive Bag Demo Controller
+ * BeePack — Interactive Bag Demo Controller
  * Sequential RFID Scanning simulation with interactive item toggling and status diagnostics.
  */
 

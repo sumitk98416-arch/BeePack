@@ -1,5 +1,5 @@
 /**
- * Remembering Bag (Beepack) — Bundled On-Device Backend & Local JSON Database Engine
+ * BeePack (BeePack) — Bundled On-Device Backend & Local JSON Database Engine
  *
  * Enables the Capacitor Android/iOS mobile app to run 100% self-contained with the
  * exact same API routes, JSON database schema, email templates, and reminder scheduler
@@ -146,7 +146,7 @@
           userId: 'usr_demo_01',
           type: 'missing_item_alert',
           recipient: 'alex.rivera@example.com',
-          subject: 'Remembering Bag Alert: 1 item missing before leaving',
+          subject: 'BeePack Alert: 1 item missing before leaving',
           message: 'Your bag appears to be missing: Notebook. Make sure you have it before leaving for college today.',
           missingItems: ['Notebook'],
           status: 'delivered',
@@ -342,13 +342,13 @@
   <div style="display:none;max-height:0;overflow:hidden;">${preheader || title}</div>
   <div class="email-wrapper">
     <div class="email-header">
-      <div class="logo-text">REMEMBERING <span class="logo-accent">BAG</span></div>
+      <div class="logo-text">Bee<span class="logo-accent">Pack</span></div>
       <span class="badge">${badgeText}</span>
     </div>
     <div class="email-body">${contentHtml}</div>
     <div class="email-footer">
       <p style="margin:0 0 6px;">IoT RFID Smart Backpack • Live Telemetry & Security Alerts</p>
-      <p style="margin:0;">Connected to ESP32 RC522 Reader • Powered by Remembering Bag v2</p>
+      <p style="margin:0;">Connected to ESP32 RC522 Reader • Powered by BeePack v2</p>
     </div>
   </div>
 </body>
@@ -360,10 +360,10 @@
       id: `eml_${Date.now()}_${randomHex(3)}`,
       userId: userId || 'usr_demo_01',
       type,
-      from: 'Remembering Bag <alerts@rememberingbag.iot>',
+      from: 'BeePack <no-reply@beepack.local>',
       to: to || 'user@example.com',
       subject,
-      text: text || 'Remembering Bag Alert',
+      text: text || 'BeePack Alert',
       html,
       metadata,
       status: 'delivered',
@@ -394,9 +394,9 @@
       <a href="#dashboard" class="btn-action">Check Bag Inventory on Dashboard →</a>`;
     return recordEmail({
       userId, to, type: 'BAG_OPENED',
-      subject: `⚠️ Alert: Your Remembering Bag was OPENED (${timeFormatted})`,
-      text: `Alert: Your Remembering Bag (${bagName || 'My Bag'}) was OPENED at ${timeFormatted}.`,
-      html: buildEmailShell({ title: 'Bag Opened Alert', badgeText: 'Security Alert', badgeColor: 'red', preheader: `Your Remembering Bag was opened at ${timeFormatted}.`, contentHtml }),
+      subject: `⚠️ Alert: Your BeePack was OPENED (${timeFormatted})`,
+      text: `Alert: Your BeePack (${bagName || 'My Bag'}) was OPENED at ${timeFormatted}.`,
+      html: buildEmailShell({ title: 'Bag Opened Alert', badgeText: 'Security Alert', badgeColor: 'red', preheader: `Your BeePack was opened at ${timeFormatted}.`, contentHtml }),
       metadata: { bagName, timestamp, hardwareId }
     });
   }
@@ -414,12 +414,12 @@
         <div class="info-row"><span class="info-label">Hardware Sensor:</span><span class="info-value">${hardwareId || 'ESP32-BAG-01'}</span></div>
         <div class="info-row"><span class="info-label">Time:</span><span class="info-value">${timeFormatted}</span></div>
       </div>
-      <a href="#dashboard" class="btn-action">Open Remembering Bag Dashboard →</a>`;
+      <a href="#dashboard" class="btn-action">Open BeePack Dashboard →</a>`;
     return recordEmail({
       userId, to, type: 'BAG_CLOSED',
-      subject: `🔒 Confirmation: Your Remembering Bag is CLOSED (${timeFormatted})`,
-      text: `Confirmation: Your Remembering Bag was closed and secured at ${timeFormatted}.`,
-      html: buildEmailShell({ title: 'Bag Closed Confirmation', badgeText: 'Secured', badgeColor: 'green', preheader: `Your Remembering Bag was securely closed at ${timeFormatted}.`, contentHtml }),
+      subject: `🔒 Confirmation: Your BeePack is CLOSED (${timeFormatted})`,
+      text: `Confirmation: Your BeePack was closed and secured at ${timeFormatted}.`,
+      html: buildEmailShell({ title: 'Bag Closed Confirmation', badgeText: 'Secured', badgeColor: 'green', preheader: `Your BeePack was securely closed at ${timeFormatted}.`, contentHtml }),
       metadata: { bagName, timestamp, hardwareId }
     });
   }
@@ -469,7 +469,7 @@
       id: `notif_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       userId: user ? (user.userId || user.id) : (userId || 'usr_demo_01'),
       type,
-      title: title || `Beepack Alert: ${type}`,
+      title: title || `BeePack Alert: ${type}`,
       message: message || `Notification for event: ${type}`,
       recipient: recipientEmail,
       data,
@@ -1098,7 +1098,7 @@
         const missingNames = missingItems.map((m) => m.name).join(', ');
         notificationRecord = {
           id: `notif_${Date.now()}`, userId: user.id, type: 'missing_item_alert', recipient: user.email,
-          subject: 'Remembering Bag Alert: You might be forgetting something!',
+          subject: 'BeePack Alert: You might be forgetting something!',
           message: `Your bag appears to be missing: ${missingNames}. Make sure you have ${missingItems.length > 1 ? 'them' : 'it'} before leaving.`,
           missingItems: missingItems.map((m) => m.name), status: 'delivered', timestamp: new Date().toISOString()
         };
@@ -1173,7 +1173,7 @@
       const missingList = Array.isArray(missingItems) ? missingItems.join(', ') : missingItems;
       const notif = {
         id: `notif_${Date.now()}`, userId: user ? user.id : 'usr_demo_01', type: 'missing_item_alert',
-        recipient: targetEmail, subject: 'Remembering Bag Alert: You might be forgetting something!',
+        recipient: targetEmail, subject: 'BeePack Alert: You might be forgetting something!',
         message: `Your bag (${bagName}) appears to be missing: ${missingList || 'essential items'}. Make sure you have everything before leaving!`,
         missingItems: Array.isArray(missingItems) ? missingItems : [missingItems],
         status: 'delivered', timestamp: new Date().toISOString()

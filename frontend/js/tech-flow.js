@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Technology Pipeline Packet Animation
+ * BeePack — Technology Pipeline Packet Animation
  */
 
 class TechFlowManager {

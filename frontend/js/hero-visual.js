@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Hero Visual 3D Tilt & RFID Wave Interaction
+ * BeePack — Hero Visual 3D Tilt & RFID Wave Interaction
  */
 
 class HeroVisualManager {

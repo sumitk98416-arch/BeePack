@@ -1,5 +1,5 @@
 /**
- * Beepack Notification Service
+ * BeePack Notification Service
  * Dispatches alerts on:
  * - BAG_OPENED / BAG_CLOSED
  * - ITEM_REMOVED / ITEM_RETURNED
@@ -58,7 +58,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
     id: `notif_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     userId: user ? (user.userId || user.id) : (userId || "usr_demo_01"),
     type,
-    title: title || `Beepack Alert: ${type}`,
+    title: title || `BeePack Alert: ${type}`,
     message: message || `Notification for event: ${type}`,
     recipient: recipientEmail,
     data,

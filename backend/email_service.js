@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Autonomous Email Notification Engine
+ * BeePack — Autonomous Email Notification Engine
  * Zero external dependency SMTP client (TLS/Net) with fallback to in-app delivery and log preview.
  * Dispatches beautifully branded HTML emails for:
  * - BAG_OPENED (Alert: Backpack opened)
@@ -20,7 +20,7 @@ const SMTP_CONFIG = {
   secure: process.env.SMTP_SECURE === 'true' || process.env.SMTP_PORT === '465' || (!process.env.SMTP_PORT && true),
   user: process.env.SMTP_USER || process.env.GMAIL_USER || null,
   pass: process.env.SMTP_PASS || process.env.GMAIL_APP_PASSWORD || null,
-  from: process.env.SMTP_FROM || process.env.MAIL_FROM || 'Remembering Bag <alerts@rememberingbag.iot>'
+  from: process.env.SMTP_FROM || process.env.MAIL_FROM || 'BeePack <no-reply@beepack.local>'
 };
 
 /**
@@ -45,7 +45,7 @@ function sendViaSmtp({ from, to, subject, html, text }) {
       `Content-Type: text/plain; charset=utf-8`,
       `Content-Transfer-Encoding: 7bit`,
       ``,
-      text || "Your Remembering Bag notification",
+      text || "Your BeePack notification",
       ``,
       `--${boundary}`,
       `Content-Type: text/html; charset=utf-8`,
@@ -135,7 +135,7 @@ async function sendEmail({ to, subject, html, text, type = "GENERAL", userId = n
     from: SMTP_CONFIG.from,
     to: to || "user@example.com",
     subject,
-    text: text || "Remembering Bag Alert",
+    text: text || "BeePack Alert",
     html,
     metadata,
     status: "delivered",
@@ -219,7 +219,7 @@ function buildEmailShell({ title, badgeText, badgeColor, preheader, contentHtml 
   <div style="display: none; max-height: 0px; overflow: hidden;">${preheader || title}</div>
   <div class="email-wrapper">
     <div class="email-header">
-      <div class="logo-text">REMEMBERING <span class="logo-accent">BAG</span></div>
+      <div class="logo-text">Bee<span class="logo-accent">Pack</span></div>
       <span class="badge">${badgeText}</span>
     </div>
     <div class="email-body">
@@ -227,7 +227,7 @@ function buildEmailShell({ title, badgeText, badgeColor, preheader, contentHtml 
     </div>
     <div class="email-footer">
       <p style="margin: 0 0 6px;">IoT RFID Smart Backpack • Live Telemetry & Security Alerts</p>
-      <p style="margin: 0;">Connected to ESP32 RC522 Reader • Powered by Remembering Bag v2</p>
+      <p style="margin: 0;">Connected to ESP32 RC522 Reader • Powered by BeePack v2</p>
     </div>
   </div>
 </body>
@@ -279,13 +279,13 @@ async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, ha
     userId,
     to,
     type: "BAG_OPENED",
-    subject: `⚠️ Alert: Your Remembering Bag was OPENED (${timeFormatted})`,
-    text: `Alert: Your Remembering Bag (${bagName || 'My Bag'}) was OPENED at ${timeFormatted}. Check your belongings on your dashboard.`,
+    subject: `⚠️ Alert: Your BeePack was OPENED (${timeFormatted})`,
+    text: `Alert: Your BeePack (${bagName || 'My Bag'}) was OPENED at ${timeFormatted}. Check your belongings on your dashboard.`,
     html: buildEmailShell({
       title: "Bag Opened Alert",
       badgeText: "Security Alert",
       badgeColor: "red",
-      preheader: `Your Remembering Bag was opened at ${timeFormatted}.`,
+      preheader: `Your BeePack was opened at ${timeFormatted}.`,
       contentHtml
     }),
     metadata: { bagName, timestamp, hardwareId }
@@ -329,20 +329,20 @@ async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, ha
       Your RFID antenna is active and monitoring all registered essentials. Have a great, worry-free trip!
     </p>
 
-    <a href="http://localhost:3000/#dashboard" class="btn-action">Open Remembering Bag Dashboard →</a>
+    <a href="http://localhost:3000/#dashboard" class="btn-action">Open BeePack Dashboard →</a>
   `;
 
   return sendEmail({
     userId,
     to,
     type: "BAG_CLOSED",
-    subject: `🔒 Confirmation: Your Remembering Bag is CLOSED (${timeFormatted})`,
-    text: `Confirmation: Your Remembering Bag was closed and secured at ${timeFormatted}.`,
+    subject: `🔒 Confirmation: Your BeePack is CLOSED (${timeFormatted})`,
+    text: `Confirmation: Your BeePack was closed and secured at ${timeFormatted}.`,
     html: buildEmailShell({
       title: "Bag Closed Confirmation",
       badgeText: "Secured",
       badgeColor: "green",
-      preheader: `Your Remembering Bag was securely closed at ${timeFormatted}.`,
+      preheader: `Your BeePack was securely closed at ${timeFormatted}.`,
       contentHtml
     }),
     metadata: { bagName, timestamp, hardwareId }

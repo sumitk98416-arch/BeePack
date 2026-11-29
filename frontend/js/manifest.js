@@ -1,5 +1,5 @@
 /**
- * Smart Remembering Bag — Cargo Manifest Controller, Interactive Zipper Gateway & Hero Backpack Choreographer
+ * Smart BeePack — Cargo Manifest Controller, Interactive Zipper Gateway & Hero Backpack Choreographer
  */
 
 class ZipperGatewayManager {

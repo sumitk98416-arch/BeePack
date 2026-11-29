@@ -1,5 +1,5 @@
 /**
- * Beepack Reminder Scheduler
+ * BeePack Reminder Scheduler
  * Checks pending reminders and fires notifications when reminderTime is reached.
  */
 

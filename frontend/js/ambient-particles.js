@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Premium Futuristic 3D Flowing Wireframe Mesh Background
+ * BeePack — Premium Futuristic 3D Flowing Wireframe Mesh Background
  * 
  * Architecture:
  * - Procedural 3D undulating topological surface / RFID signal field

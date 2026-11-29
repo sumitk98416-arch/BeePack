@@ -185,7 +185,7 @@ const DEFAULT_SEED_DATA = {
       userId: "usr_demo_01",
       type: "missing_item_alert",
       recipient: "alex.rivera@example.com",
-      subject: "Remembering Bag Alert: 1 item missing before leaving",
+      subject: "BeePack Alert: 1 item missing before leaving",
       message: "Your bag appears to be missing: Notebook. Make sure you have it before leaving for college today.",
       missingItems: ["Notebook"],
       status: "delivered",

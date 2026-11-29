@@ -1,6 +1,6 @@
-# Smart Remembering Backpack — Firmware Flashing Guide
+# BeePack Smart Backpack — Firmware Flashing Guide
 
-This directory contains the ESP32 embedded software for the Smart Remembering Backpack.
+This directory contains the ESP32 embedded software for the BeePack Smart Backpack.
 
 ## Sketches Included
 

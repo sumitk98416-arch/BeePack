@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Smart Compartments Visualizer Controller
+ * BeePack — Smart Compartments Visualizer Controller
  */
 
 class SmartCompartmentsManager {

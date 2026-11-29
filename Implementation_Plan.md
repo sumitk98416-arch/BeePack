@@ -1,4 +1,4 @@
-# Remembering Bag — Implementation Plan
+# BeePack — Implementation Plan
 
 A smart bag that uses RFID sensing (ESP32 + MFRC522) to detect which items are inside, and alerts the user via a mobile/web app when something is missing.
 
@@ -129,7 +129,7 @@ This plan breaks the build into phases, each with concrete tasks, deliverables, 
 4. Add the reed switch at the zipper/opening to trigger scans automatically on bag-open
 5. Add a charging port cutout for the TP4056 micro-USB
 
-**Deliverable:** Fully assembled smart bag matching the "Smart Remembering Bag" reference (45×30×18 cm form factor, electronics on one side).
+**Deliverable:** Fully assembled smart bag matching the "Smart BeePack" reference (45×30×18 cm form factor, electronics on one side).
 
 ---
 

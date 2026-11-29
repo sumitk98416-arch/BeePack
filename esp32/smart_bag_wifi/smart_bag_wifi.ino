@@ -1,5 +1,5 @@
 /**
- * Smart Remembering Backpack (BeePack) — Wi-Fi + RFID ESP32 Firmware
+ * BeePack — Wi-Fi + RFID ESP32 Firmware
  *
  * Features:
  * - MFRC522 SPI RFID Reader with 2.5s multi-pass tag detection

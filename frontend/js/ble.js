@@ -1,5 +1,5 @@
 /**
- * Smart Remembering Backpack — Web Bluetooth (Web BLE) Manager
+ * BeePack Smart Backpack — Web Bluetooth (Web BLE) Manager
  * Enables direct browser-to-ESP32 Bluetooth pairing to stream live scans and trigger hardware reading.
  */
 

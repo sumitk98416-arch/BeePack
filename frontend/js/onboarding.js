@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — Onboarding Wizard Manager
+ * BeePack v2 — Onboarding Wizard Manager
  * 6-Stage Tailored Setup: Account -> User Type -> Adaptive Schedule -> Bag -> RFID Items -> Ready
  */
 
@@ -149,7 +149,7 @@ class OnboardingManager {
         <div class="step-header">
           <span class="step-badge">STEP 1 OF 6</span>
           <h2 class="step-title">Verified Google Account</h2>
-          <p class="step-subtitle">Your identity has been authenticated. Remembering Bag will associate all hardware scans with this verified profile.</p>
+          <p class="step-subtitle">Your identity has been authenticated. BeePack will associate all hardware scans with this verified profile.</p>
         </div>
 
         <div class="account-card-preview">
@@ -187,7 +187,7 @@ class OnboardingManager {
         <div class="step-header">
           <span class="step-badge">STEP 2 OF 6</span>
           <h2 class="step-title">Who are you?</h2>
-          <p class="step-subtitle">Select your primary daily routine so Remembering Bag can tailor your schedule, alerts, and essential packing checklists.</p>
+          <p class="step-subtitle">Select your primary daily routine so BeePack can tailor your schedule, alerts, and essential packing checklists.</p>
         </div>
 
         <div class="user-types-grid">
@@ -340,7 +340,7 @@ class OnboardingManager {
         <div class="step-header">
           <span class="step-badge">STEP 3 OF 6</span>
           <h2 class="step-title">${adaptiveQuestion}</h2>
-          <p class="step-subtitle">Remembering Bag uses your active schedule to perform automated bag checks. Reminders are paused on non-active days.</p>
+          <p class="step-subtitle">BeePack uses your active schedule to perform automated bag checks. Reminders are paused on non-active days.</p>
         </div>
 
         <div class="schedule-config-box">
@@ -629,7 +629,7 @@ class OnboardingManager {
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--status-green)" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
           <span class="step-badge">SETUP COMPLETE</span>
-          <h2 class="step-title">Your Remembering Bag is Ready</h2>
+          <h2 class="step-title">Your BeePack is Ready</h2>
           <p class="step-subtitle">All essentials are registered with their unique RFID tags. Starting today, your bag will warn you before you leave anything behind.</p>
         </div>
 

@@ -1,4 +1,4 @@
-# 🎒 Remembering Bag (Smart Backpack)
+# 🎒 BeePack (Smart Backpack)
 
 An intelligent, IoT-enabled backpack system that uses **RFID sensing (ESP32 + MFRC522)**, **Web Bluetooth Low Energy (BLE)**, and a **Fullstack Web Application** to detect packed items in real-time and alert you whenever essential items are missing before you leave.
 
@@ -7,7 +7,7 @@ An intelligent, IoT-enabled backpack system that uses **RFID sensing (ESP32 + MF
 ## 📁 Repository Structure
 
 ```
-remembering-bag/
+BeePack/
 ├── frontend/         # Modern web UI, interactive bag dashboard, 3D/canvas simulator, BLE connector
 ├── backend/          # Node.js/Express REST API, Google Auth session manager, packing check engine
 ├── esp32/            # ESP32 C++ firmware (Arduino/PlatformIO), MFRC522 SPI RFID reader & BLE server
@@ -29,7 +29,7 @@ remembering-bag/
 ```bash
 # Clone the repository
 git clone <repo-url>
-cd remembering-bag
+cd BeePack
 
 # Install dependencies
 npm install
@@ -133,4 +133,4 @@ Persistent data storage layer:
 ---
 
 ## 🛡️ License
-MIT License. Built for the Smart Remembering Backpack IoT Project.
+MIT License. Built for the BeePack Smart Backpack IoT Project.

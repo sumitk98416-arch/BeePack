@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Custom Futuristic Dual-Ring Cyan Cursor
+ * BeePack — Custom Futuristic Dual-Ring Cyan Cursor
  * Exact replication of the cyan inner dot with smooth trailing outer hollow ring.
  */
 

@@ -1,5 +1,5 @@
 /**
- * Beepack Person 2 Backend Test Suite
+ * BeePack Person 2 Backend Test Suite
  * Validates:
  * 1. POST /auth/verify (Firebase token verification, User fetch/create)
  * 2. GET & PUT /users/:id/profile (User profile, use case, schedule)
@@ -63,7 +63,7 @@ function assert(condition, message) {
 
 async function runTests() {
   console.log('\n======================================================');
-  console.log('  RUNNING BEEKPACK BACKEND PERSON 2 TEST SUITE');
+  console.log('  RUNNING BEEPACK BACKEND PERSON 2 TEST SUITE');
   console.log('======================================================\n');
 
   // Start test server on PORT 3001
@@ -292,14 +292,14 @@ async function runTests() {
     console.log('\n--- 10. Testing /docs & /docs/postman ---');
     const docsHtmlRes = await request('GET', '/docs');
     assert(docsHtmlRes.status === 200, "GET /docs returns HTTP 200 (Interactive HTML docs)");
-    assert(docsHtmlRes.body.includes("Beepack API Documentation"), "Contains documentation title");
+    assert(docsHtmlRes.body.includes("BeePack API Documentation"), "Contains documentation title");
 
     const docsPostmanRes = await request('GET', '/docs/postman');
     assert(docsPostmanRes.status === 200, "GET /docs/postman returns HTTP 200 (Postman collection)");
-    assert(docsPostmanRes.body.info && docsPostmanRes.body.info.name.includes("Beepack"), "Postman JSON format verified");
+    assert(docsPostmanRes.body.info && docsPostmanRes.body.info.name.includes("BeePack"), "Postman JSON format verified");
 
     console.log('\n======================================================');
-    console.log('  🎉 ALL BEEKPACK PERSON 2 BACKEND TESTS PASSED!');
+    console.log('  🎉 ALL BEEPACK PERSON 2 BACKEND TESTS PASSED!');
     console.log('======================================================\n');
   } catch (err) {
     console.error("Test execution failed with error:", err);

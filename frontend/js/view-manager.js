@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — Multi-View Single Page App Coordinator
+ * BeePack v2 — Multi-View Single Page App Coordinator
  * Seamlessly manages transitions between Landing Page, Dashboard, and Settings views.
  */
 

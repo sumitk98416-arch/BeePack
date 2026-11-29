@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — RFID Tag Pairing Dialog
+ * BeePack — RFID Tag Pairing Dialog
  *
  * Links a physical RFID tag to an item. The app opens a 60s pairing window on
  * the server (POST /api/rfid/capture); the user holds the tag against the bag's

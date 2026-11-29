@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Futuristic Interactive Hero Zipper Gateway
+ * BeePack — Futuristic Interactive Hero Zipper Gateway
  * Coordinates the 3D unzipping entrance and syncs Bag Open / Bag Close events with backend email notifications.
  */
 

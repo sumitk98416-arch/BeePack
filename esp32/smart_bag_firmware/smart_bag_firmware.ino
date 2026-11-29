@@ -1,5 +1,5 @@
 /**
- * Smart Remembering Backpack — Main ESP32 Firmware
+ * BeePack Smart Backpack — Main ESP32 Firmware
  * 
  * Features:
  * - MFRC522 RFID Reader SPI Interface with multi-tag collision avoidance
@@ -91,7 +91,7 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\n==========================================");
-    Serial.println("  Smart Remembering Backpack Starting...  ");
+    Serial.println("  BeePack Smart Backpack Starting...  ");
     Serial.println("==========================================");
 
     // Initialize GPIOs

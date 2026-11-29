@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Cinematic "Before You Leave" Storytelling Controller
+ * BeePack — Cinematic "Before You Leave" Storytelling Controller
  */
 
 class CinematicStoryManager {

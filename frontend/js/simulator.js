@@ -1,5 +1,5 @@
 /**
- * Smart Remembering Backpack — Interactive Virtual Simulator
+ * BeePack Smart Backpack — Interactive Virtual Simulator
  * Lets you test, demo, and simulate the complete IoT RFID loop without physical hardware.
  */
 

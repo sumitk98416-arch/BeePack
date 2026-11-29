@@ -820,7 +820,7 @@ app.post('/api/bag/check', optionalAuth, (req, res) => {
       userId: user.id,
       type: "missing_item_alert",
       recipient: user.email,
-      subject: `Remembering Bag Alert: You might be forgetting something!`,
+      subject: `BeePack Alert: You might be forgetting something!`,
       message: `Your bag appears to be missing: ${missingNames}. Make sure you have ${missingItems.length > 1 ? 'them' : 'it'} before leaving.`,
       missingItems: missingItems.map(m => m.name),
       status: "delivered",
@@ -1062,7 +1062,7 @@ app.post('/api/notifications/send-missing-alert', optionalAuth, (req, res) => {
     userId: user ? user.id : "usr_demo_01",
     type: "missing_item_alert",
     recipient: targetEmail,
-    subject: `Remembering Bag Alert: You might be forgetting something!`,
+    subject: `BeePack Alert: You might be forgetting something!`,
     message: `Your bag (${bagName}) appears to be missing: ${missingList || 'essential items'}. Make sure you have everything before leaving!`,
     missingItems: Array.isArray(missingItems) ? missingItems : [missingItems],
     status: "delivered",
@@ -1091,7 +1091,7 @@ app.get('/api/notifications/history', optionalAuth, (req, res) => {
 });
 
 // ====================================================
-// BEEKPACK PERSON 2 SHARED CONTRACT APIS
+// BEEPACK PERSON 2 SHARED CONTRACT APIS
 // ====================================================
 
 // Helper: decode Firebase ID Token (fallback parser for dev / mock tokens)
@@ -2042,7 +2042,7 @@ app.get('/docs', (req, res) => {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Beepack API Documentation — Person 2</title>
+  <title>BeePack API Documentation — Person 2</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <style>
@@ -2166,7 +2166,7 @@ app.get('/docs', (req, res) => {
     <header>
       <div>
         <span class="badge">Person 2: Backend & APIs</span>
-        <h1>Beepack Backend APIs</h1>
+        <h1>BeePack Backend APIs</h1>
         <p class="subtitle">"Beep before you leave." Shared Contracts & Hardware/Frontend Specifications.</p>
       </div>
       <a href="/docs/postman" class="btn-download">
@@ -2315,7 +2315,7 @@ if (require.main === module) {
   startScheduler(10000);
   server = app.listen(PORT, () => {
     console.log(`\n======================================================`);
-    console.log(`  Beepack Server Running!`);
+    console.log(`  BeePack Server Running!`);
     console.log(`  URL:      http://localhost:${PORT}`);
     console.log(`  API Base: http://localhost:${PORT}/api`);
     console.log(`  Docs:     http://localhost:${PORT}/docs`);

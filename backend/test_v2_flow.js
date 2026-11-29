@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — Comprehensive End-to-End Automated Test Suite
+ * BeePack v2 — Comprehensive End-to-End Automated Test Suite
  * Tests Google Auth, Onboarding (User Type -> Schedule -> Bag -> RFID Items),
  * Daily Bag Check, Missing Item Detection, Email Notifications, and Security Scoping.
  */
@@ -52,7 +52,7 @@ function assert(condition, message) {
 
 async function runTests() {
   console.log('\n======================================================');
-  console.log('  RUNNING REMEMBERING BAG v2 AUTOMATED TEST SUITE');
+  console.log('  RUNNING BEEPACK v2 AUTOMATED TEST SUITE');
   console.log('======================================================\n');
 
   // Step 0: Reset Database

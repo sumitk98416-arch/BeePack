@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Beepack API Collection (Person 2)",
-    "description": "Comprehensive API collection for Beepack ('Beep before you leave'). Covers Frontend & Hardware endpoints, Firebase token verification, item state machine, bag events, reminders, activity feed, and notification settings.",
+    "name": "BeePack API Collection (Person 2)",
+    "description": "Comprehensive API collection for BeePack ('Beep before you leave'). Covers Frontend & Hardware endpoints, Firebase token verification, item state machine, bag events, reminders, activity feed, and notification settings.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

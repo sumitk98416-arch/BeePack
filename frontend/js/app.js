@@ -1,5 +1,5 @@
 /**
- * Remembering Bag — Main Application Controller
+ * BeePack — Main Application Controller
  * Manages navigation, responsive mobile drawer, scroll reveals, and smooth interactions.
  */
 

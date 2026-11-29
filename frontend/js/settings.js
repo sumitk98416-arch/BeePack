@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — Settings Manager
+ * BeePack v2 — Settings Manager
  * Profile, Schedule, Bag/Item CRUD & RFID reassignment, and Notification preferences.
  */
 
@@ -149,7 +149,7 @@ class SettingsManager {
       return `
         <div class="settings-tab-view fade-in">
           <h2 class="tab-view-title">Active Schedule Settings</h2>
-          <p class="tab-view-desc">Select which days of the week Remembering Bag should run packing checks.</p>
+          <p class="tab-view-desc">Select which days of the week BeePack should run packing checks.</p>
 
           <form id="formUserSchedule" class="styled-form-grid">
             <div class="form-group">

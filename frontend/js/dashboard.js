@@ -1,5 +1,5 @@
 /**
- * Remembering Bag v2 — User Dashboard Manager
+ * BeePack v2 — User Dashboard Manager
  * Real-time RFID Bag Checking, Zipper Open/Close Email Notifications, Scheduled Packing Reminders, and Sent Email Outbox.
  */
 
