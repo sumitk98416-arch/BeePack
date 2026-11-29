@@ -1,7 +1,48 @@
 /**
- * BeePack v2 — User Dashboard Manager
- * Real-time RFID Bag Checking, Zipper Open/Close Email Notifications, Scheduled Packing Reminders, and Sent Email Outbox.
+ * BeePack — Dashboard
+ * Shows the real state of the user's bag: what the last check found, each
+ * item's status, the bag device's connection, reminders and recent activity.
+ * Everything comes from the user's own data; there are no simulators here.
  */
+
+const esc = (value) => String(value == null ? '' : value)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+function timeAgo(iso) {
+  if (!iso) return '';
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 45) return 'just now';
+  if (diff < 3600) return `${Math.round(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.round(diff / 3600)} h ago`;
+  if (diff < 172800) return 'yesterday';
+  return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+const ICONS = {
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/>',
+  lockOpen: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  scan: '<path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.4" fill="currentColor" stroke="none"/>',
+  settings: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'
+};
+const icon = (name, size = 18) => `<svg class="db-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+
+const ACTIVITY_META = {
+  BAG_OPENED: { icon: 'lockOpen', tone: 'warn' },
+  BAG_CLOSED: { icon: 'lock', tone: 'ok' },
+  ITEM_ADDED: { icon: 'plus', tone: 'info' },
+  ITEM_RETURNED: { icon: 'check', tone: 'ok' },
+  ITEM_REMOVED: { icon: 'minus', tone: 'warn' },
+  REMINDER_CREATED: { icon: 'bell', tone: 'info' },
+  REMINDER_FIRED: { icon: 'bell', tone: 'warn' }
+};
 
 class DashboardManager {
   constructor() {
@@ -9,733 +50,428 @@ class DashboardManager {
     this.currentBag = null;
     this.bags = [];
     this.items = [];
-    this.scannedUids = new Set();
+    this.scans = [];
     this.schedule = null;
     this.isTodayActive = true;
-    this.lastScan = null;
-    this.isChecking = false;
     this.reminders = [];
-    this.sentEmails = [];
     this.activities = [];
-    this.zipperState = 'CLOSED'; // Default state
+    this.loaded = false;
   }
 
   init() {
     this.container = document.getElementById('userDashboardView');
   }
 
+  async api(path, options = {}) {
+    const res = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${window.authManager.token}`, ...(options.headers || {}) }
+    });
+    return res.json();
+  }
+
   async loadDashboardData() {
     if (!this.container) this.container = document.getElementById('userDashboardView');
     if (!window.authManager || !window.authManager.token) return;
-    const token = window.authManager.token;
-    const authHeaders = { 'Authorization': `Bearer ${token}` };
+    if (!this.loaded) this.renderLoading();
 
     try {
-      // 1. Fetch user schedule
-      const schRes = await fetch('/api/user/schedule', { headers: authHeaders });
-      const schData = await schRes.json();
-      if (schData.success) {
-        this.schedule = schData.schedule;
-        this.isTodayActive = schData.isTodayActive;
-      }
+      const [sch, bags, scans, rems, acts] = await Promise.all([
+        this.api('/api/user/schedule'),
+        this.api('/api/user/bags'),
+        this.api('/api/user/scans'),
+        this.api('/api/reminders'),
+        this.api('/api/activity?limit=20')
+      ]);
 
-      // 2. Fetch user bags
-      const bagsRes = await fetch('/api/user/bags', { headers: authHeaders });
-      const bagsData = await bagsRes.json();
-      if (bagsData.success && bagsData.bags.length > 0) {
-        this.bags = bagsData.bags;
-        if (!this.currentBag) {
-          this.currentBag = this.bags.find(b => b.isDefault) || this.bags[0];
-        } else {
-          this.currentBag = this.bags.find(b => b.id === this.currentBag.id) || this.bags[0];
-        }
+      if (sch.success) {
+        this.schedule = sch.schedule;
+        this.isTodayActive = sch.isTodayActive !== false;
       }
+      if (bags.success) {
+        this.bags = bags.bags || [];
+        const keep = this.currentBag && this.bags.find(b => b.id === this.currentBag.id);
+        this.currentBag = keep || this.bags.find(b => b.isDefault) || this.bags[0] || null;
+      }
+      this.scans = scans.success ? (scans.scans || []) : [];
+      this.reminders = rems.success ? (rems.reminders || []) : [];
+      this.activities = acts.success ? (acts.activities || []) : [];
 
-      // 3. Fetch items for current bag
+      this.items = [];
       if (this.currentBag) {
-        const itemsRes = await fetch(`/api/user/items?bagId=${this.currentBag.id}`, { headers: authHeaders });
-        const itemsData = await itemsRes.json();
-        if (itemsData.success) {
-          this.items = itemsData.items;
-        }
+        const items = await this.api(`/api/user/items?bagId=${encodeURIComponent(this.currentBag.id)}`);
+        if (items.success) this.items = items.items || [];
       }
 
-      // 4. Fetch recent scan history
-      const scansRes = await fetch('/api/user/scans', { headers: authHeaders });
-      const scansData = await scansRes.json();
-      if (scansData.success && scansData.scans.length > 0) {
-        this.lastScan = scansData.scans[0];
-        if (this.lastScan && this.lastScan.scannedUids) {
-          this.scannedUids = new Set(this.lastScan.scannedUids);
-        }
-      }
-
-      // 5. Fetch Reminders
-      const remRes = await fetch('/api/reminders', { headers: authHeaders });
-      const remData = await remRes.json();
-      if (remData.success) {
-        this.reminders = remData.reminders || [];
-      }
-
-      // 6. Fetch Sent Email Notifications
-      const emailsRes = await fetch('/api/emails', { headers: authHeaders });
-      const emailsData = await emailsRes.json();
-      if (emailsData.success) {
-        this.sentEmails = emailsData.emails || [];
-      }
-
-      // 7. Fetch Activity Feed (to sync zipper state from latest bag event)
-      const actRes = await fetch('/api/activity?limit=20', { headers: authHeaders });
-      const actData = await actRes.json();
-      if (actData.success) {
-        this.activities = actData.activities || [];
-        const latestBagEvent = this.activities.find(a => a.type === 'BAG_OPENED' || a.type === 'BAG_CLOSED');
-        if (latestBagEvent) {
-          this.zipperState = latestBagEvent.type === 'BAG_OPENED' ? 'OPEN' : 'CLOSED';
-        }
-      }
-
+      this.loaded = true;
       this.render();
     } catch (err) {
-      console.error("Dashboard data load error:", err);
+      console.error('Dashboard data load error:', err);
+      this.renderError();
     }
   }
 
-  render() {
+  renderLoading() {
     if (!this.container) return;
-    const user = window.authManager.user || { name: "Guest", email: "" };
-
-    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const now = new Date();
-    const currentDayName = days[now.getDay()];
-    const currentDateStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
-    const hour = now.getHours();
-    let greeting = "Good morning";
-    if (hour >= 12 && hour < 17) greeting = "Good afternoon";
-    else if (hour >= 17) greeting = "Good evening";
-
-    const presentItems = this.items.filter(i => this.scannedUids.has(i.rfidUid.toUpperCase()));
-    const missingItems = this.items.filter(i => !this.scannedUids.has(i.rfidUid.toUpperCase()));
-    const pct = this.items.length > 0 ? Math.round((presentItems.length / this.items.length) * 100) : 100;
-
     this.container.innerHTML = `
-      <div class="dashboard-page-container">
-        
-        <!-- Top Bar: Greeting, Date, Active Day Indicator -->
-        <div class="dashboard-top-bar">
-          <div class="dash-welcome">
-            <h1 class="dash-greeting-text">${greeting}, ${user.name.split(' ')[0]} 👋</h1>
-            <div class="dash-date-row">
-              <span class="dash-date-text">${currentDayName}, ${currentDateStr}</span>
-              <span class="dash-status-badge ${this.isTodayActive ? 'active-day' : 'inactive-day'}">
-                <span class="badge-dot"></span>
-                <span>${this.isTodayActive ? `${currentDayName} • Active Schedule` : `${currentDayName} • Non-Active Day`}</span>
-              </span>
-            </div>
-          </div>
-
-          <!-- Bag Switcher Dropdown -->
-          <div class="dash-bag-picker-wrap">
-            <label class="dash-picker-label">CURRENT BACKPACK</label>
-            <div class="dash-bag-select-box">
-              <select id="dashBagSelector" class="styled-bag-select">
-                ${this.bags.map(b => `
-                  <option value="${b.id}" ${this.currentBag && b.id === this.currentBag.id ? 'selected' : ''}>
-                    🎒 ${b.name} (${b.itemsCount || 0} items)
-                  </option>
-                `).join('')}
-              </select>
-              <button class="btn-icon-settings" id="btnDashSettings" title="Bag & Schedule Settings">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Missing Item Alert Banner (if any items missing on active day) -->
-        ${missingItems.length > 0 && this.isTodayActive ? `
-          <div class="dash-alert-banner fade-in">
-            <div class="alert-icon-pulse">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--status-red)" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            </div>
-            <div class="alert-content-box">
-              <div class="alert-title">You might be forgetting something!</div>
-              <div class="alert-message">
-                Your bag appears to be missing: <strong>${missingItems.map(m => m.name).join(', ')}</strong>. Make sure you have ${missingItems.length > 1 ? 'them' : 'it'} before leaving.
-              </div>
-            </div>
-            <div class="alert-actions">
-              <button class="btn-email-preview" id="btnTriggerEmailAlert">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-                <span>Send Missing Email Alert</span>
-              </button>
-            </div>
-          </div>
-        ` : ''}
-
-        <!-- Interactive Bag Zipper & Email Control Banner -->
-        <div class="dash-card zipper-email-banner">
-          <div class="zipper-banner-left">
-            <div class="zipper-state-icon ${this.zipperState === 'OPEN' ? 'state-open' : 'state-closed'}">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                ${this.zipperState === 'OPEN'
-                  ? '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>'
-                  : '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
-                }
-              </svg>
-            </div>
-            <div>
-              <div class="zipper-title-row">
-                <span class="zipper-label">BACKPACK SENSOR STATUS:</span>
-                <span class="zipper-pill ${this.zipperState === 'OPEN' ? 'pill-open' : 'pill-closed'}">
-                  ${this.zipperState === 'OPEN' ? '⚠️ ZIPPER OPEN' : '🔒 ZIPPER CLOSED & SECURED'}
-                </span>
-              </div>
-              <div class="zipper-sub-text">
-                Live email alerts connected to: <strong>${user.email}</strong>
-              </div>
-            </div>
-          </div>
-          <div class="zipper-banner-actions">
-            <button class="btn-secondary btn-zipper-action" id="btnSimulateBagOpen" title="Simulate opening the backpack (triggers Bag Opened email)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#F87171" stroke-width="2.2"><path d="M7 11V7a5 5 0 0 1 9.9-1"/><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/></svg>
-              <span>Open Bag (Send Alert)</span>
-            </button>
-            <button class="btn-secondary btn-zipper-action" id="btnSimulateBagClose" title="Simulate closing and securing the backpack (triggers Bag Closed email)">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              <span>Close Bag (Send Confirmation)</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Main Dashboard 2-Column Grid -->
-        <div class="dashboard-main-grid">
-          
-          <!-- Left Column: Bag Status & Item Checklist -->
-          <div class="dash-card bag-status-card">
-            <div class="dash-card-header">
-              <div class="card-header-left">
-                <span class="card-kicker">LIVE INVENTORY CHECK</span>
-                <h2 class="card-title">${this.currentBag ? this.currentBag.name : "My Bag"}</h2>
-              </div>
-              <div class="card-header-right">
-                <span class="count-pill ${missingItems.length === 0 ? 'perfect' : 'warning'}">
-                  ${presentItems.length} / ${this.items.length} Items Detected (${pct}%)
-                </span>
-              </div>
-            </div>
-
-            <!-- Visual Progress Meter -->
-            <div class="dash-progress-meter">
-              <div class="meter-fill ${missingItems.length === 0 ? 'perfect' : ''}" style="width: ${pct}%"></div>
-            </div>
-
-            <!-- Items Checklist Table -->
-            <div class="dash-items-checklist">
-              ${this.items.length === 0 ? `
-                <div class="empty-items-placeholder">
-                  <p>No belongings registered in this bag yet.</p>
-                  <button class="btn-secondary" id="btnAddFirstItem">+ Add Item</button>
-                </div>
-              ` : this.items.map(item => {
-                const isDetected = this.scannedUids.has(item.rfidUid.toUpperCase());
-                return `
-                  <div class="dash-item-row ${isDetected ? 'detected' : 'missing'}" data-uid="${item.rfidUid}">
-                    <div class="item-left-info">
-                      <span class="item-state-dot ${isDetected ? 'detected' : 'missing'}"></span>
-                      <span class="item-name-text">${item.name}</span>
-                      <span class="item-uid-tag">${item.rfidUid}</span>
-                    </div>
-                    <div class="item-right-actions">
-                      <button class="btn-tap-reader ${isDetected ? 'packed' : ''}" data-uid="${item.rfidUid}" title="Simulate physically bringing item near RC522 reader">
-                        ${isDetected ? '✓ Packed' : '+ Tap on Reader'}
-                      </button>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-
-            <!-- Daily Bag Check Trigger Bar -->
-            <div class="dash-check-controls">
-              <button class="btn-primary" id="btnRunBagCheck" ${this.isChecking ? 'disabled' : ''}>
-                <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/></svg>
-                <span>${this.isChecking ? 'Scanning RC522 Reader...' : 'Check Bag Now'}</span>
-              </button>
-              <button class="btn-secondary" id="btnResetScan">
-                <span>Reset Status</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Right Column: Reminders & Hardware Details -->
-          <div class="dash-sidebar-col">
-            
-            <!-- Scheduled Packing Reminders Card -->
-            <div class="dash-card reminders-card">
-              <div class="dash-card-header" style="margin-bottom: 0.85rem;">
-                <div>
-                  <span class="card-kicker">AUTOMATIC PACKING ALERTS</span>
-                  <h3 class="card-title-sm">Scheduled Reminders</h3>
-                </div>
-                <button class="btn-secondary" id="btnOpenReminderModal" style="padding: 0.3rem 0.75rem; font-size: 0.78rem;">
-                  + Add Reminder
-                </button>
-              </div>
-
-              <div class="reminders-list">
-                ${this.reminders.length === 0 ? `
-                  <div class="empty-timeline" style="padding: 1rem 0;">No reminders set. Click '+ Add Reminder' to schedule one.</div>
-                ` : this.reminders.map(r => {
-                  const item = this.items.find(i => i.id === r.itemId || i.itemId === r.itemId) || { name: 'Item' };
-                  const isFired = r.status === 'FIRED';
-                  const timeFormatted = new Date(r.reminderTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                  return `
-                    <div class="reminder-item-card ${isFired ? 'fired' : 'pending'}">
-                      <div class="reminder-info">
-                        <div class="reminder-item-title">
-                          <strong>${item.name}</strong> • <span class="reminder-time-tag">${timeFormatted}</span>
-                        </div>
-                        <div class="reminder-msg-text">"${r.message || `Remember to pack ${item.name}`}"</div>
-                      </div>
-                      <div class="reminder-actions">
-                        <button class="btn-send-reminder-now" data-reminder-id="${r.reminderId || r.id}" title="Send this reminder email right now">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
-                          <span>Send Email</span>
-                        </button>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-
-            <!-- Hardware Card -->
-            <div class="dash-card hardware-card">
-              <div class="card-kicker">PHYSICAL HARDWARE</div>
-              <h3 class="card-title-sm">RC522 RFID Reader & Telemetry</h3>
-              <div class="hw-status-indicators" style="margin-top: 0.75rem;">
-                <div class="hw-indicator">
-                  <span class="hw-dot online"></span>
-                  <span>RC522: ONLINE</span>
-                </div>
-                <div class="hw-indicator">
-                  <span class="hw-dot active"></span>
-                  <span>Zipper Reed Switch: ACTIVE</span>
-                </div>
-                <div class="hw-indicator">
-                  <span class="hw-dot online"></span>
-                  <span>Email Dispatcher: READY</span>
-                </div>
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-
-        <!-- Sent Email Notifications Outbox Section -->
-        <div class="dash-card email-outbox-card" style="margin-top: 1.5rem;">
-          <div class="dash-card-header">
-            <div>
-              <span class="card-kicker">TRANSACTIONAL EMAIL OUTBOX</span>
-              <h3 class="card-title" style="font-size: 1.25rem;">Sent Email Notifications (${this.sentEmails.length})</h3>
-            </div>
-            <div style="display: flex; gap: 0.5rem;">
-              <button class="btn-secondary" id="btnSendTestEmail" style="padding: 0.4rem 0.85rem; font-size: 0.8rem;">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                <span>Send Test Email</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="email-outbox-list">
-            ${this.sentEmails.length === 0 ? `
-              <div class="empty-timeline">No emails sent yet. Open/close your bag or trigger a reminder to send your first email notification!</div>
-            ` : this.sentEmails.slice(0, 10).map(eml => {
-              const timeStr = new Date(eml.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              const dateStr = new Date(eml.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' });
-              let badgeColor = 'cyan';
-              if (eml.type === 'BAG_OPENED') badgeColor = 'red';
-              else if (eml.type === 'BAG_CLOSED') badgeColor = 'green';
-
-              return `
-                <div class="email-row-card">
-                  <div class="email-row-left">
-                    <span class="email-type-tag tag-${badgeColor}">${eml.type || 'ALERT'}</span>
-                    <div class="email-subject-line"><strong>${eml.subject}</strong></div>
-                    <div class="email-meta-line">To: <span>${eml.to}</span> • ${dateStr} at ${timeStr}</div>
-                  </div>
-                  <div class="email-row-right">
-                    <span class="email-status-pill">✓ Delivered</span>
-                    <button class="btn-preview-email" data-email-id="${eml.id}">
-                      <span>Preview Email HTML</span>
-                      <span>👁️</span>
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-
-      </div>
-
-      <!-- Add Reminder Modal Container -->
-      <div id="addReminderModalOverlay" class="auth-modal-overlay" style="display: none;">
-        <div class="auth-modal-card" style="max-width: 440px;">
-          <button class="auth-modal-close" id="btnCloseReminderModal">✕</button>
-          <div style="font-size: 1.25rem; font-weight: 700; color: #FFFFFF; margin-bottom: 0.5rem;">
-            Schedule Packing Reminder
-          </div>
-          <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1.25rem;">
-            Set an automated email reminder to ensure an essential item is packed.
-          </p>
-
-          <form id="formAddReminder">
-            <div style="margin-bottom: 1rem;">
-              <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #A0AEC0; margin-bottom: 0.35rem;">Select Item</label>
-              <select id="reminderItemSelect" class="styled-bag-select" style="width: 100%;">
-                ${this.items.map(i => `<option value="${i.id}">${i.name} (${i.category})</option>`).join('')}
-              </select>
-            </div>
-
-            <div style="margin-bottom: 1rem;">
-              <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #A0AEC0; margin-bottom: 0.35rem;">Reminder Time</label>
-              <input type="time" id="reminderTimeInput" class="google-auth-input" value="16:30" required style="width: 100%;">
-            </div>
-
-            <div style="margin-bottom: 1.5rem;">
-              <label style="display: block; font-size: 0.8rem; font-weight: 600; color: #A0AEC0; margin-bottom: 0.35rem;">Custom Reminder Note</label>
-              <input type="text" id="reminderMessageInput" class="google-auth-input" placeholder="e.g. Bring laptop charger for lab class" style="width: 100%;">
-            </div>
-
-            <button type="submit" class="btn-primary" style="width: 100%;">
-              <span>Save & Activate Reminder</span>
-              <span>→</span>
-            </button>
-          </form>
-        </div>
-      </div>
-
-      <!-- Email HTML Preview Modal Container -->
-      <div id="emailPreviewModalOverlay" class="auth-modal-overlay" style="display: none;">
-        <div class="auth-modal-card" style="max-width: 640px; padding: 1.5rem; max-height: 90vh; overflow-y: auto;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 0.75rem;">
-            <div style="font-size: 1.1rem; font-weight: 700; color: #FFFFFF;" id="previewModalTitle">Delivered Email Preview</div>
-            <button class="auth-modal-close" id="btnCloseEmailPreviewModal" style="position: static;">✕</button>
-          </div>
-          <div id="previewEmailFrameWrap" style="background: #050505; border-radius: 8px; overflow: hidden;">
-            <!-- Rendered HTML injected here -->
-          </div>
-        </div>
-      </div>
-    `;
-
-    this.bindDashboardEvents();
+      <div class="db-page">
+        <div class="db-skeleton db-skeleton-title"></div>
+        <div class="db-skeleton db-skeleton-card"></div>
+        <div class="db-grid"><div class="db-skeleton db-skeleton-card tall"></div><div class="db-skeleton db-skeleton-card tall"></div></div>
+      </div>`;
   }
 
-  bindDashboardEvents() {
-    const token = window.authManager.token;
-    const authHeaders = { 
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}` 
-    };
+  renderError() {
+    if (!this.container) return;
+    this.container.innerHTML = `
+      <div class="db-page">
+        <div class="db-card db-empty-state">
+          <h2>Couldn't load your dashboard</h2>
+          <p>Check your connection and try again.</p>
+          <button class="btn-primary" id="dbRetry">${icon('refresh', 16)}<span>Try again</span></button>
+        </div>
+      </div>`;
+    const retry = document.getElementById('dbRetry');
+    if (retry) retry.addEventListener('click', () => this.loadDashboardData());
+  }
 
-    // 1. Bag selector switch
-    const bagSelector = document.getElementById('dashBagSelector');
-    if (bagSelector) {
-      bagSelector.addEventListener('change', (e) => {
-        const bagId = e.target.value;
-        this.currentBag = this.bags.find(b => b.id === bagId);
+  // ---- derived state -------------------------------------------------------
+
+  bagScans() {
+    if (!this.currentBag) return [];
+    return this.scans.filter(s => s.bagId === this.currentBag.id);
+  }
+
+  bagState() {
+    const paired = this.items.filter(i => i.rfidPairedAt);
+    const unpaired = this.items.filter(i => !i.rfidPairedAt);
+    const lastScan = this.bagScans()[0] || null;
+    const seen = new Set(((lastScan && lastScan.scannedUids) || []).map(u => String(u).toUpperCase()));
+    const statusOf = (item) => {
+      if (!item.rfidPairedAt) return 'unpaired';
+      if (!lastScan) return 'unchecked';
+      return seen.has(String(item.rfidUid || '').toUpperCase()) ? 'present' : 'missing';
+    };
+    const missing = paired.filter(i => statusOf(i) === 'missing');
+    const present = paired.filter(i => statusOf(i) === 'present');
+
+    let state;
+    if (this.items.length === 0) state = 'empty';
+    else if (paired.length === 0) state = 'setup';
+    else if (!lastScan) state = 'waiting';
+    else state = missing.length ? 'missing' : 'ok';
+
+    return { state, paired, unpaired, missing, present, lastScan, statusOf };
+  }
+
+  deviceInfo() {
+    const hwScans = this.bagScans().filter(s => /hardware|esp32/i.test(s.source || ''));
+    const bagEvent = this.activities.find(a => a.type === 'BAG_OPENED' || a.type === 'BAG_CLOSED') || null;
+    const times = [hwScans[0] && hwScans[0].timestamp, bagEvent && bagEvent.timestamp].filter(Boolean).map(t => new Date(t).getTime());
+    const lastSeen = times.length ? new Date(Math.max(...times)).toISOString() : null;
+    const online = lastSeen && (Date.now() - new Date(lastSeen).getTime()) < 15 * 60 * 1000;
+    const battery = hwScans[0] && typeof hwScans[0].batteryLevel === 'number' ? hwScans[0].batteryLevel : null;
+    return { lastSeen, online, battery, bagEvent };
+  }
+
+  scheduleText() {
+    const s = this.schedule;
+    if (!s) return '';
+    if (!this.isTodayActive) return 'Day off today';
+    return s.startTime ? `Bag day · leaving around ${s.startTime}` : 'Bag day';
+  }
+
+  // ---- render --------------------------------------------------------------
+
+  render() {
+    if (!this.container) return;
+    const user = window.authManager.user || { name: '' };
+    const firstName = (user.name || '').split(' ')[0] || 'there';
+    const now = new Date();
+    const hour = now.getHours();
+    const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const dateText = now.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+    const scheduleText = this.scheduleText();
+
+    this.container.innerHTML = `
+      <div class="db-page">
+        <header class="db-header">
+          <div>
+            <h1 class="db-greeting">${greeting}, ${esc(firstName)}</h1>
+            <p class="db-sub">${esc(dateText)}${scheduleText ? ` <span class="db-dot">·</span> <span class="${this.isTodayActive ? 'db-sub-accent' : ''}">${esc(scheduleText)}</span>` : ''}</p>
+          </div>
+          ${this.bags.length ? `
+            <div class="db-bag-picker">
+              <select id="dashBagSelector" class="db-select" aria-label="Choose bag">
+                ${this.bags.map(b => `<option value="${esc(b.id)}" ${this.currentBag && b.id === this.currentBag.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
+              </select>
+              <button class="db-icon-btn" id="btnDashSettings" title="Bag settings" aria-label="Bag settings">${icon('settings', 18)}</button>
+            </div>` : ''}
+        </header>
+
+        ${this.bags.length === 0 ? this.renderNoBag() : `
+          ${this.renderStatus()}
+          <div class="db-grid">
+            <div class="db-col">${this.renderItems()}</div>
+            <div class="db-col">
+              ${this.renderDevice()}
+              ${this.renderReminders()}
+              ${this.renderActivity()}
+            </div>
+          </div>`}
+      </div>
+      ${this.renderReminderModal()}
+    `;
+
+    this.bindEvents();
+  }
+
+  renderNoBag() {
+    return `
+      <div class="db-card db-empty-state">
+        <h2>Set up your first bag</h2>
+        <p>Add a bag and the things you carry in it, then pair their tags.</p>
+        <button class="btn-primary" data-go-settings="bags">Set up a bag</button>
+      </div>`;
+  }
+
+  renderStatus() {
+    const { state, paired, unpaired, missing, present, lastScan } = this.bagState();
+    const device = this.deviceInfo();
+    const total = paired.length;
+    const pct = total ? Math.round((present.length / total) * 100) : 0;
+    const C = 2 * Math.PI * 34;
+
+    const copy = {
+      empty: { title: 'Add the things you carry', text: 'BeePack checks for them every time you close your bag.', action: '<button class="btn-primary" data-go-settings="bags">Add items</button>' },
+      setup: { title: 'Pair your tags to start', text: `Stick a tag on each item, then pair it. ${unpaired.length} ${unpaired.length === 1 ? 'item needs' : 'items need'} a tag.`, action: '<button class="btn-primary" data-go-settings="bags">Pair tags</button>' },
+      waiting: { title: 'Waiting for the first check', text: "Close your bag's zipper or press its scan button. BeePack will check everything inside.", action: '' },
+      ok: { title: 'All packed', text: `All ${total} ${total === 1 ? 'item is' : 'items are'} in your bag.`, action: '' },
+      missing: { title: `${missing.length} ${missing.length === 1 ? 'item' : 'items'} missing`, text: 'These weren\'t in your bag at the last check:', action: '' }
+    }[state];
+
+    const meta = [];
+    if (lastScan) meta.push(`Checked ${timeAgo(lastScan.timestamp)}`);
+    if (device.bagEvent) meta.push(`Zipper ${device.bagEvent.type === 'BAG_OPENED' ? 'opened' : 'closed'} ${timeAgo(device.bagEvent.timestamp)}`);
+    if (unpaired.length && state !== 'setup' && state !== 'empty') meta.push(`${unpaired.length} ${unpaired.length === 1 ? 'item' : 'items'} without a tag`);
+
+    const ring = (state === 'ok' || state === 'missing') ? `
+      <div class="db-ring" aria-label="${present.length} of ${total} items in bag">
+        <svg viewBox="0 0 80 80"><circle class="db-ring-track" cx="40" cy="40" r="34"/><circle class="db-ring-value" cx="40" cy="40" r="34" stroke-dasharray="${(C * pct) / 100} ${C}"/></svg>
+        <div class="db-ring-label"><strong>${present.length}</strong><span>of ${total}</span></div>
+      </div>` : `<div class="db-status-icon">${icon(state === 'waiting' ? 'scan' : 'tag', 30)}</div>`;
+
+    return `
+      <section class="db-card db-status is-${state}" aria-live="polite">
+        ${ring}
+        <div class="db-status-body">
+          <h2 class="db-status-title">${copy.title}</h2>
+          <p class="db-status-text">${copy.text}</p>
+          ${state === 'missing' ? `<div class="db-chips">${missing.map(i => `<span class="db-chip is-missing">${esc(i.name)}</span>`).join('')}</div>` : ''}
+          ${meta.length ? `<p class="db-status-meta">${meta.map(esc).join(' <span class="db-dot">·</span> ')}</p>` : ''}
+        </div>
+        ${copy.action ? `<div class="db-status-actions">${copy.action}</div>` : ''}
+        <button class="db-icon-btn db-status-refresh" id="btnDashRefresh" title="Refresh" aria-label="Refresh">${icon('refresh', 18)}</button>
+      </section>`;
+  }
+
+  renderItems() {
+    const { statusOf } = this.bagState();
+    const label = { present: 'In bag', missing: 'Missing', unchecked: 'Not checked yet', unpaired: 'Tag not paired' };
+    const order = { missing: 0, unpaired: 1, unchecked: 2, present: 3 };
+    const items = [...this.items].sort((a, b) => order[statusOf(a)] - order[statusOf(b)] || a.name.localeCompare(b.name));
+
+    return `
+      <section class="db-card">
+        <div class="db-card-head">
+          <h3>In this bag <span class="db-count">${this.items.length}</span></h3>
+          <button class="db-link" data-go-settings="bags">Manage</button>
+        </div>
+        ${items.length === 0 ? `<p class="db-empty">No items yet. Add the things you carry in this bag.</p>` : `
+          <ul class="db-items">
+            ${items.map(item => {
+              const st = statusOf(item);
+              return `
+                <li class="db-item is-${st}">
+                  <span class="db-item-dot" aria-hidden="true"></span>
+                  <div class="db-item-main">
+                    <span class="db-item-name">${esc(item.name)}</span>
+                    ${item.category ? `<span class="db-item-cat">${esc(item.category)}</span>` : ''}
+                  </div>
+                  ${st === 'unpaired'
+                    ? `<button class="db-pill is-unpaired" data-go-settings="bags">Pair tag</button>`
+                    : `<span class="db-pill is-${st}">${label[st]}</span>`}
+                </li>`;
+            }).join('')}
+          </ul>`}
+      </section>`;
+  }
+
+  renderDevice() {
+    const d = this.deviceInfo();
+    const status = !d.lastSeen ? 'never' : d.online ? 'online' : 'idle';
+    const title = { never: 'Not connected yet', online: 'Connected', idle: 'Connected' }[status];
+    return `
+      <section class="db-card db-device is-${status}">
+        <div class="db-card-head">
+          <h3>Your bag</h3>
+          <span class="db-device-state"><span class="db-device-dot"></span>${title}</span>
+        </div>
+        ${status === 'never' ? `
+          <p class="db-empty">Your bag hasn't checked in yet. Connect its BeePack device to see live checks here.</p>
+          <button class="db-link" data-go-settings="connection">Set up device</button>` : `
+          <dl class="db-stats">
+            <div><dt>Last seen</dt><dd>${esc(timeAgo(d.lastSeen))}</dd></div>
+            ${d.battery !== null ? `<div><dt>Battery</dt><dd>${esc(d.battery)}%</dd></div>` : ''}
+          </dl>`}
+      </section>`;
+  }
+
+  renderReminders() {
+    const itemName = (id) => (this.items.find(i => i.id === id || i.itemId === id) || {}).name;
+    const upcoming = this.reminders
+      .filter(r => (r.status || 'PENDING') === 'PENDING')
+      .sort((a, b) => new Date(a.reminderTime) - new Date(b.reminderTime));
+
+    return `
+      <section class="db-card">
+        <div class="db-card-head">
+          <h3>Reminders</h3>
+          <button class="db-link" id="btnOpenReminderModal" ${this.items.length ? '' : 'disabled'}>${icon('plus', 14)} Add</button>
+        </div>
+        ${upcoming.length === 0 ? `<p class="db-empty">No upcoming reminders.</p>` : `
+          <ul class="db-list">
+            ${upcoming.slice(0, 5).map(r => `
+              <li class="db-list-row">
+                <span class="db-list-icon">${icon('bell', 16)}</span>
+                <div class="db-list-main">
+                  <span class="db-list-title">${esc(r.message || `Pack ${itemName(r.itemId) || 'your item'}`)}</span>
+                  <span class="db-list-sub">${esc(new Date(r.reminderTime).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}${itemName(r.itemId) ? ` · ${esc(itemName(r.itemId))}` : ''}</span>
+                </div>
+                <button class="db-icon-btn small" data-delete-reminder="${esc(r.reminderId || r.id)}" title="Delete reminder" aria-label="Delete reminder">${icon('trash', 15)}</button>
+              </li>`).join('')}
+          </ul>`}
+      </section>`;
+  }
+
+  renderActivity() {
+    const items = this.activities.slice(0, 6);
+    return `
+      <section class="db-card">
+        <div class="db-card-head"><h3>Recent activity</h3></div>
+        ${items.length === 0 ? `<p class="db-empty">Nothing yet. Bag checks and zipper events will show up here.</p>` : `
+          <ul class="db-list">
+            ${items.map(a => {
+              const m = ACTIVITY_META[a.type] || { icon: 'scan', tone: 'info' };
+              return `
+                <li class="db-list-row">
+                  <span class="db-list-icon tone-${m.tone}">${icon(m.icon, 16)}</span>
+                  <div class="db-list-main">
+                    <span class="db-list-title">${esc(a.details || a.type)}</span>
+                    <span class="db-list-sub">${esc(timeAgo(a.timestamp))}</span>
+                  </div>
+                </li>`;
+            }).join('')}
+          </ul>`}
+      </section>`;
+  }
+
+  renderReminderModal() {
+    const defaultTime = (() => { const d = new Date(Date.now() + 3600000); return `${String(d.getHours()).padStart(2, '0')}:00`; })();
+    return `
+      <div id="addReminderModalOverlay" class="auth-modal-overlay">
+        <div class="auth-modal-card db-modal" role="dialog" aria-modal="true" aria-labelledby="dbReminderTitle">
+          <button class="auth-modal-close" id="btnCloseReminderModal" aria-label="Close">✕</button>
+          <h2 class="auth-modal-title" id="dbReminderTitle">New reminder</h2>
+          <p class="auth-modal-desc">BeePack will email you at this time today.</p>
+          <form id="formAddReminder" class="db-form">
+            <label>Item
+              <select id="reminderItemSelect" class="db-select">
+                ${this.items.map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Time
+              <input type="time" id="reminderTimeInput" class="db-input" value="${defaultTime}" required>
+            </label>
+            <label>Note <span class="db-optional">(optional)</span>
+              <input type="text" id="reminderMessageInput" class="db-input" maxlength="120" placeholder="e.g. Charger for the lab">
+            </label>
+            <button type="submit" class="btn-primary db-form-submit">Save reminder</button>
+          </form>
+        </div>
+      </div>`;
+  }
+
+  // ---- events --------------------------------------------------------------
+
+  goToSettings(tab) {
+    if (window.settingsManager && tab) window.settingsManager.activeTab = tab;
+    if (window.appViewManager) window.appViewManager.switchView('settings');
+  }
+
+  bindEvents() {
+    const c = this.container;
+
+    const selector = document.getElementById('dashBagSelector');
+    if (selector) {
+      selector.addEventListener('change', (e) => {
+        this.currentBag = this.bags.find(b => b.id === e.target.value) || this.currentBag;
         this.loadDashboardData();
       });
     }
 
-    // 2. Settings shortcut
     const btnSettings = document.getElementById('btnDashSettings');
-    if (btnSettings) {
-      btnSettings.addEventListener('click', () => {
-        if (window.appViewManager) window.appViewManager.switchView('settings');
-      });
-    }
+    if (btnSettings) btnSettings.addEventListener('click', () => this.goToSettings('bags'));
 
-    // 3. Simulate Bag Open Button (Triggers Bag Opened Email)
-    const btnBagOpen = document.getElementById('btnSimulateBagOpen');
-    if (btnBagOpen) {
-      btnBagOpen.addEventListener('click', async () => {
-        btnBagOpen.disabled = true;
-        try {
-          const res = await fetch('/api/bag/event', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              event: 'OPEN',
-              hardwareId: 'ESP32-BAG-01',
-              timestamp: new Date().toISOString()
-            })
-          });
-          const data = await res.json();
-          if (data.success) {
-            this.zipperState = 'OPEN';
-            if (window.zipperGatewayManager) {
-              window.zipperGatewayManager.showEmailToast('OPEN');
-            }
-            await this.loadDashboardData();
-          }
-        } catch (e) {
-          console.error("Error triggering bag open:", e);
-        } finally {
-          btnBagOpen.disabled = false;
-        }
-      });
-    }
+    c.querySelectorAll('[data-go-settings]').forEach(el => {
+      el.addEventListener('click', () => this.goToSettings(el.getAttribute('data-go-settings')));
+    });
 
-    // 4. Simulate Bag Close Button (Triggers Bag Closed Email)
-    const btnBagClose = document.getElementById('btnSimulateBagClose');
-    if (btnBagClose) {
-      btnBagClose.addEventListener('click', async () => {
-        btnBagClose.disabled = true;
-        try {
-          const res = await fetch('/api/bag/event', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              event: 'CLOSE',
-              hardwareId: 'ESP32-BAG-01',
-              timestamp: new Date().toISOString()
-            })
-          });
-          const data = await res.json();
-          if (data.success) {
-            this.zipperState = 'CLOSED';
-            if (window.zipperGatewayManager) {
-              window.zipperGatewayManager.showEmailToast('CLOSE');
-            }
-            await this.loadDashboardData();
-          }
-        } catch (e) {
-          console.error("Error triggering bag close:", e);
-        } finally {
-          btnBagClose.disabled = false;
-        }
-      });
-    }
+    const refresh = document.getElementById('btnDashRefresh');
+    if (refresh) refresh.addEventListener('click', () => this.loadDashboardData());
 
-    // 5. Send Reminder Email Now buttons
-    this.container.querySelectorAll('.btn-send-reminder-now').forEach(btn => {
+    c.querySelectorAll('[data-delete-reminder]').forEach(btn => {
       btn.addEventListener('click', async () => {
-        const remId = btn.getAttribute('data-reminder-id');
         btn.disabled = true;
-        btn.innerHTML = `<span>Sending...</span>`;
-        try {
-          const res = await fetch(`/api/reminders/${remId}/trigger`, {
-            method: 'POST',
-            headers: authHeaders
-          });
-          const data = await res.json();
-          if (data.success) {
-            alert(`📧 Reminder Email Dispatched!\n\nSent to ${window.authManager.user.email} for item: ${data.notification.title}`);
-            await this.loadDashboardData();
-          }
-        } catch (e) {
-          console.error("Error sending reminder email:", e);
-        } finally {
-          btn.disabled = false;
-        }
+        await this.api(`/api/reminders/${encodeURIComponent(btn.getAttribute('data-delete-reminder'))}`, { method: 'DELETE' }).catch(() => {});
+        this.loadDashboardData();
       });
     });
 
-    // 6. Open / Close Add Reminder Modal
-    const modalRem = document.getElementById('addReminderModalOverlay');
-    const btnOpenRem = document.getElementById('btnOpenReminderModal');
-    const btnCloseRem = document.getElementById('btnCloseReminderModal');
-    if (btnOpenRem && modalRem) {
-      btnOpenRem.addEventListener('click', () => modalRem.style.display = 'flex');
-    }
-    if (btnCloseRem && modalRem) {
-      btnCloseRem.addEventListener('click', () => modalRem.style.display = 'none');
-    }
+    const modal = document.getElementById('addReminderModalOverlay');
+    const openBtn = document.getElementById('btnOpenReminderModal');
+    const closeBtn = document.getElementById('btnCloseReminderModal');
+    if (openBtn && modal) openBtn.addEventListener('click', () => modal.classList.add('open'));
+    if (closeBtn && modal) closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+    if (modal) modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
 
-    // 7. Add Reminder Form Submit
-    const formRem = document.getElementById('formAddReminder');
-    if (formRem) {
-      formRem.addEventListener('submit', async (e) => {
+    const form = document.getElementById('formAddReminder');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const itemId = document.getElementById('reminderItemSelect').value;
-        const timeVal = document.getElementById('reminderTimeInput').value;
-        const msg = document.getElementById('reminderMessageInput').value;
-
-        const [hours, minutes] = timeVal.split(':');
+        const [h, m] = document.getElementById('reminderTimeInput').value.split(':');
         const due = new Date();
-        due.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-
-        try {
-          const res = await fetch('/api/reminders', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({
-              itemId,
-              reminderTime: due.toISOString(),
-              message: msg
-            })
-          });
-          const data = await res.json();
-          if (data.success) {
-            modalRem.style.display = 'none';
-            await this.loadDashboardData();
-          }
-        } catch (err) {
-          console.error("Error saving reminder:", err);
-        }
-      });
-    }
-
-    // 8. Email HTML Preview Modal
-    const modalPreview = document.getElementById('emailPreviewModalOverlay');
-    const btnClosePreview = document.getElementById('btnCloseEmailPreviewModal');
-    const frameWrap = document.getElementById('previewEmailFrameWrap');
-    if (btnClosePreview && modalPreview) {
-      btnClosePreview.addEventListener('click', () => modalPreview.style.display = 'none');
-    }
-
-    this.container.querySelectorAll('.btn-preview-email').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const emailId = btn.getAttribute('data-email-id');
-        const email = this.sentEmails.find(e => e.id === emailId);
-        if (email && modalPreview && frameWrap) {
-          document.getElementById('previewModalTitle').innerText = `Preview: ${email.subject}`;
-          frameWrap.innerHTML = email.html;
-          modalPreview.style.display = 'flex';
-        }
-      });
-    });
-
-    // 9. Send Test Email Button
-    const btnSendTest = document.getElementById('btnSendTestEmail');
-    if (btnSendTest) {
-      btnSendTest.addEventListener('click', async () => {
-        const type = prompt("Choose email test type (1 for Bag Opened, 2 for Bag Closed, 3 for Reminder):", "1");
-        let eventType = "BAG_OPENED";
-        if (type === "2") eventType = "BAG_CLOSED";
-        else if (type === "3") eventType = "REMINDER_FIRED";
-
-        try {
-          const res = await fetch('/api/emails/test', {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify({ type: eventType })
-          });
-          const data = await res.json();
-          if (data.success) {
-            alert(data.message);
-            await this.loadDashboardData();
-          }
-        } catch (e) {
-          console.error("Error sending test email:", e);
-        }
-      });
-    }
-
-    // 10. Tap on Reader physical simulator buttons
-    this.container.querySelectorAll('.btn-tap-reader').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const uid = btn.getAttribute('data-uid');
-        if (this.scannedUids.has(uid.toUpperCase())) {
-          this.scannedUids.delete(uid.toUpperCase());
-        } else {
-          this.scannedUids.add(uid.toUpperCase());
-        }
-        this.executeBagCheck(false);
-      });
-    });
-
-    // 11. Run full bag check button
-    const btnCheck = document.getElementById('btnRunBagCheck');
-    if (btnCheck) {
-      btnCheck.addEventListener('click', () => {
-        this.executeBagCheck(true);
-      });
-    }
-
-    // 12. Reset scan button
-    const btnReset = document.getElementById('btnResetScan');
-    if (btnReset) {
-      btnReset.addEventListener('click', () => {
-        this.scannedUids.clear();
-        this.render();
-      });
-    }
-
-    // 13. Trigger missing item email alert
-    const btnEmail = document.getElementById('btnTriggerEmailAlert');
-    if (btnEmail) {
-      btnEmail.addEventListener('click', async () => {
-        const missingItems = this.items.filter(i => !this.scannedUids.has(i.rfidUid.toUpperCase()));
-        const res = await fetch('/api/notifications/send-missing-alert', {
+        due.setHours(parseInt(h, 10), parseInt(m, 10), 0, 0);
+        const data = await this.api('/api/reminders', {
           method: 'POST',
-          headers: authHeaders,
           body: JSON.stringify({
-            bagName: this.currentBag ? this.currentBag.name : 'My Bag',
-            missingItems: missingItems.map(m => m.name)
+            itemId: document.getElementById('reminderItemSelect').value,
+            reminderTime: due.toISOString(),
+            message: document.getElementById('reminderMessageInput').value.trim()
           })
-        });
-        const data = await res.json();
+        }).catch(() => ({}));
         if (data.success) {
-          alert(`Email alert dispatched to ${window.authManager.user.email}!\n\n"${data.notification.subject}"`);
-          await this.loadDashboardData();
+          modal.classList.remove('open');
+          this.loadDashboardData();
+        } else {
+          alert(data.error || 'Could not save the reminder.');
         }
       });
-    }
-
-    // 14. Empty state add item
-    const btnAddFirst = document.getElementById('btnAddFirstItem');
-    if (btnAddFirst) {
-      btnAddFirst.addEventListener('click', () => {
-        if (window.appViewManager) window.appViewManager.switchView('settings');
-      });
-    }
-  }
-
-  async executeBagCheck(simulateFullSweep = false) {
-    if (!window.authManager || !window.authManager.token) return;
-    this.isChecking = true;
-
-    if (simulateFullSweep) {
-      const btn = document.getElementById('btnRunBagCheck');
-      if (btn) btn.innerHTML = `<span>Scanning RC522 Reader...</span>`;
-      await new Promise(r => setTimeout(r, 600));
-    }
-
-    try {
-      const res = await fetch('/api/bag/check', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${window.authManager.token}`
-        },
-        body: JSON.stringify({
-          bagId: this.currentBag ? this.currentBag.id : null,
-          scannedUids: Array.from(this.scannedUids),
-          source: "RC522 Proximity Reader",
-          forceActiveOverride: false
-        })
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        this.lastScan = data.scan;
-        this.isTodayActive = data.isTodayActive;
-      }
-    } catch (err) {
-      console.error("Bag check execution error:", err);
-    } finally {
-      this.isChecking = false;
-      this.render();
     }
   }
 }
 
 window.dashboardManager = new DashboardManager();
+document.addEventListener('DOMContentLoaded', () => {
+  window.dashboardManager.init();
+});

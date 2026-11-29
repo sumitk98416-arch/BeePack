@@ -68,11 +68,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const href = anchor.getAttribute('href');
     if (!href) return;
 
-    // Logo / Back to Landing
+    // Logo: signed-in users go to their dashboard, visitors to the top of the landing page
     if (href === '#' || anchor.classList.contains('nav-logo')) {
       e.preventDefault();
+      const signedIn = window.authManager && window.authManager.user && window.authManager.user.onboardingCompleted;
       if (window.appViewManager) {
-        window.appViewManager.switchView('landing');
+        window.appViewManager.switchView(signedIn ? 'dashboard' : 'landing');
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;

@@ -350,6 +350,11 @@ class FlowingMeshBackground {
   }
 
   animate() {
+    // The canvas is hidden in the app views; don't spend CPU/battery drawing it
+    if (document.body.classList.contains('app-mode')) {
+      setTimeout(() => requestAnimationFrame(() => this.animate()), 500);
+      return;
+    }
     if (!this.reducedMotion) {
       this.time += 1;
       this.scan.progress += this.scan.speed * 16;

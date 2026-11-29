@@ -22,7 +22,16 @@ class AppViewManager {
     // Wait for the saved session to be restored before routing, otherwise a
     // reload on #dashboard / #settings sees no user yet and opens the sign-in modal.
     const authReady = window.authManager && window.authManager.ready;
-    Promise.resolve(authReady).catch(() => {}).then(() => this.handleHashRoute());
+    Promise.resolve(authReady).catch(() => {}).then(() => {
+      const hash = window.location.hash;
+      const user = window.authManager && window.authManager.user;
+      // Like a real app: signed-in users open straight to their dashboard
+      if ((!hash || hash === '#') && user && user.onboardingCompleted) {
+        this.switchView('dashboard');
+        return;
+      }
+      this.handleHashRoute();
+    });
   }
 
   handleHashRoute() {
@@ -98,6 +107,9 @@ class AppViewManager {
     if (viewName !== 'landing' && window.zipperGatewayManager) {
       window.zipperGatewayManager.dismiss();
     }
+
+    // App views (dashboard/settings) get an app-style nav, without the website links
+    document.body.classList.toggle('app-mode', viewName !== 'landing');
 
     // Update navbar active link styling
     document.querySelectorAll('.nav-links a').forEach(a => a.classList.remove('active'));

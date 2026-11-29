@@ -29,53 +29,11 @@
        FUTURISTIC INTERACTIVE HERO ZIPPER GATEWAY OVERLAY
        ==================================================================== -->
   <div id="zipperGateway" class="zipper-gateway">
-    
-    <!-- Left Flap -->
-    <div class="zipper-flap flap-left" id="flapLeft">
-      <div class="flap-content">
-        <div class="flap-stencil-badge">AUTONOMOUS RFID SENSING</div>
-        <h2 class="flap-big-stencil">BEEPACK</h2>
-        <p class="flap-sub-info">Passive multi-tag detection runs automatically every time you zip up.</p>
-        <div class="flap-seal">SYSTEM ONLINE</div>
-      </div>
-      <div class="teeth-strip left"></div>
-    </div>
-
-    <!-- Right Flap -->
-    <div class="zipper-flap flap-right" id="flapRight">
-      <div class="flap-content">
-        <div class="flap-stencil-badge">SUB-2S INVENTORY SCAN</div>
-        <h2 class="flap-big-stencil">SMART IOT HARDWARE</h2>
-        <p class="flap-sub-info">Never leave your charger, keys, or ID badge behind.</p>
-        <div class="flap-seal cyan">UNZIP TO OPEN PORTAL</div>
-      </div>
-      <div class="teeth-strip right"></div>
-    </div>
-
-    <!-- Center Zipper Mechanism Assembly -->
-    <div class="zipper-mechanism-center" id="zipperCenterTrack">
-      <div class="zipper-track-line"></div>
-      <div class="zipper-track-glow" id="zipperTrackGlow"></div>
-      
-      <!-- Interactive Clickable / Draggable Zipper Slider & Pull Tab -->
-      <div class="zipper-slider-unit" id="zipperSlider" title="Click or slide down to unzip your bag">
-        <div class="slider-box"></div>
-        
-        <!-- Hanging Pull Tab -->
-        <div class="pull-tab-handle" id="pullTabHandle">
-          <span class="pull-tab-text">UNZIP</span>
-          <span class="pull-tab-arrow">▼</span>
-        </div>
-
-        <!-- Floating Pulsing Instruction Tooltip -->
-        <div class="zipper-instruction-tooltip" id="zipperTooltip">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span>CLICK TO UNZIP BAG</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-        </div>
-      </div>
-    </div>
-
+    <!-- The whole intro (fabric, name, zipper, honeycomb lining) is drawn here -->
+    <canvas id="introCanvas" class="intro-canvas" aria-hidden="true"></canvas>
+    <!-- Full-screen, invisible button: tap/click anywhere or press Enter to open -->
+    <button type="button" class="intro-open-area" id="btnIntroOpen" aria-label="BeePack. Open"></button>
+    <p class="intro-tap-hint" id="introHint" aria-hidden="true">Tap to open</p>
   </div>
 
   <!-- Ambient Particle & Wave Canvas, Lighting & Grid -->
@@ -107,10 +65,6 @@
       </ul>
 
       <div class="nav-actions">
-        <button id="btnRezipBag" class="btn-secondary btn-nav-action" title="Close zipper to re-experience entrance">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Zip Bag</span>
-        </button>
 
         <a href="#demo" class="btn-nav">
           <span>Try the Demo</span>
@@ -168,20 +122,20 @@
           <div class="hero-cta-group" id="heroCtaGroup">
             <div class="hero-user-status-badge" id="heroUserStatusBadge" style="display: none;"></div>
             <button class="btn-primary btn-google-cta" id="heroBtnCta" data-auth-trigger="google">
-              <svg class="google-svg-sm" viewBox="0 0 24 24" width="18" height="18">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-              </svg>
-              <span id="heroBtnCtaText">Continue with Google</span>
+              <span id="heroBtnCtaText">Get started</span>
               <span class="btn-arrow">→</span>
             </button>
             <a href="#how-it-works" class="btn-secondary">
-              <span>See How It Works</span>
+              <span>See how it works</span>
               <span class="btn-arrow-down">↓</span>
             </a>
           </div>
+
+          <ul class="hero-benefits">
+            <li><span class="hero-benefit-check" aria-hidden="true">✓</span>Works with any backpack</li>
+            <li><span class="hero-benefit-check" aria-hidden="true">✓</span>Alerts you before you leave</li>
+            <li><span class="hero-benefit-check" aria-hidden="true">✓</span>Battery-free tags</li>
+          </ul>
         </div>
 
       <!-- Hero Right: 3D Product Visual & RFID Waves -->
@@ -410,7 +364,7 @@
           
           <div class="pipeline-node active">
             <div style="color:var(--accent-cyan); margin-bottom:0.4rem;">
-              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>
             </div>
             <div class="node-title">RFID TAG</div>
             <div class="node-sub">Passive Sticker</div>
@@ -676,7 +630,7 @@
         
         <div class="feature-box fade-in-up">
           <div style="color:var(--accent-cyan); margin-bottom:1rem;">
-            <svg class="svg-icon lg" viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <svg class="svg-icon lg" viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>
           </div>
           <h3 class="feature-title">RFID</h3>
           <p class="feature-desc">
@@ -782,8 +736,8 @@
       <div class="section-header fade-in-up">
         <div class="section-kicker">Product Capabilities</div>
         <h2 class="section-title">
-          Designed to remember the things<br>
-          that matter.
+          Designed to remember<br>
+          the things that matter.
         </h2>
         <p class="section-subtitle">
           Everything you need for effortless mornings and total peace of mind.
@@ -934,7 +888,7 @@
             </svg>
           </span>
           <span>BeePack</span>
-          <span style="color: var(--text-muted); font-size: 0.8rem; margin-left: 0.5rem;">— Smart essentials. Zero forgotten items.</span>
+          <span class="footer-tagline">Smart essentials. Zero forgotten items.</span>
         </div>
 
         <div class="footer-links">

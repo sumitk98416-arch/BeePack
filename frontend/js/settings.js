@@ -1,531 +1,550 @@
 /**
- * BeePack v2 — Settings Manager
- * Profile, Schedule, Bag/Item CRUD & RFID reassignment, and Notification preferences.
+ * BeePack — Settings
+ * Profile, schedule, bags & items (with RFID tag pairing), notifications and
+ * the device/server connection. Same visual language as the dashboard (db-*).
  */
+
+const SETTINGS_SECTIONS = [
+  { id: 'profile', label: 'Profile', icon: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>' },
+  { id: 'schedule', label: 'Schedule', icon: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>' },
+  { id: 'bags', label: 'Bags & items', icon: '<path d="M6 8V6a6 6 0 0 1 12 0v2"/><rect x="4" y="8" width="16" height="14" rx="3"/><path d="M9 13h6"/>' },
+  { id: 'notifications', label: 'Notifications', icon: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>' },
+  { id: 'connection', label: 'Device & server', icon: '<path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.4" fill="currentColor" stroke="none"/>' }
+];
+
+const USER_TYPES = [
+  { id: 'student', label: 'Student', hint: 'College or school' },
+  { id: 'employee', label: 'Employee', hint: 'Office or corporate' },
+  { id: 'worker', label: 'Worker', hint: 'Field or operations' },
+  { id: 'other', label: 'Other', hint: 'Travel, gym, anything' }
+];
+
+const WEEK_DAYS = [
+  { code: 'mon', short: 'M', label: 'Monday' },
+  { code: 'tue', short: 'T', label: 'Tuesday' },
+  { code: 'wed', short: 'W', label: 'Wednesday' },
+  { code: 'thu', short: 'T', label: 'Thursday' },
+  { code: 'fri', short: 'F', label: 'Friday' },
+  { code: 'sat', short: 'S', label: 'Saturday' },
+  { code: 'sun', short: 'S', label: 'Sunday' }
+];
+
+const NOTIFICATION_OPTIONS = [
+  { key: 'emailEnabled', title: 'Email alerts', desc: 'Send BeePack alerts to your email. Turn off to pause all emails.' },
+  { key: 'notifyOnMissing', title: 'Missing items', desc: 'Email me when a bag check on a bag day finds something missing.' },
+  { key: 'notifyOnBagEvents', title: 'Bag opened or closed', desc: 'Email me when my bag is unzipped or zipped up.' },
+  { key: 'notifyOnReminders', title: 'Reminders', desc: 'Email me when a packing reminder is due.' }
+];
 
 class SettingsManager {
   constructor() {
     this.container = null;
-    this.activeTab = 'profile'; // 'profile' | 'schedule' | 'bags' | 'notifications'
+    this.activeTab = 'profile';
     this.schedule = null;
     this.bags = [];
     this.items = [];
     this.notificationSettings = null;
   }
 
+  static esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  async api(path, options = {}) {
+    const res = await fetch(path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${window.authManager.token}`, ...(options.headers || {}) }
+    });
+    return res.json();
+  }
+
+  toast(message, tone = 'ok') {
+    let el = document.getElementById('appToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'appToast';
+      el.className = 'app-toast';
+      el.setAttribute('role', 'status');
+      document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.dataset.tone = tone;
+    el.classList.add('visible');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => el.classList.remove('visible'), 2400);
+  }
+
   async loadSettingsData() {
     if (!this.container) this.container = document.getElementById('userSettingsView');
     if (!window.authManager || !window.authManager.token) return;
-    const token = window.authManager.token;
-
     try {
-      const [schRes, bagsRes, itemsRes, notifRes] = await Promise.all([
-        fetch('/api/user/schedule', { headers: { 'Authorization': `Bearer ${token}` } }),
-        fetch('/api/user/bags', { headers: { 'Authorization': `Bearer ${token}` } }),
-        fetch('/api/user/items', { headers: { 'Authorization': `Bearer ${token}` } }),
-        fetch('/api/user/notifications/settings', { headers: { 'Authorization': `Bearer ${token}` } })
+      const [sch, bags, items, notif] = await Promise.all([
+        this.api('/api/user/schedule'),
+        this.api('/api/user/bags'),
+        this.api('/api/user/items'),
+        this.api('/api/notifications/settings')
       ]);
-
-      const [schData, bagsData, itemsData, notifData] = await Promise.all([
-        schRes.json(),
-        bagsRes.json(),
-        itemsRes.json(),
-        notifRes.json()
-      ]);
-
-      if (schData.success) this.schedule = schData.schedule;
-      if (bagsData.success) this.bags = bagsData.bags;
-      if (itemsData.success) this.items = itemsData.items;
-      if (notifData.success) this.notificationSettings = notifData.settings;
-
+      if (sch.success) this.schedule = sch.schedule;
+      if (bags.success) this.bags = bags.bags || [];
+      if (items.success) this.items = items.items || [];
+      if (notif.success) this.notificationSettings = notif.settings;
       this.render();
     } catch (err) {
-      console.error("Failed to load settings data:", err);
+      console.error('Failed to load settings data:', err);
+      this.toast("Couldn't load your settings. Check your connection.", 'error');
     }
   }
+
+  // ---- render --------------------------------------------------------------
 
   render() {
     if (!this.container) return;
-    const user = window.authManager.user || { name: "Alex Rivera", email: "alex@example.com", userType: "student" };
+    if (!SETTINGS_SECTIONS.some(s => s.id === this.activeTab)) this.activeTab = 'profile';
+    const icon = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
     this.container.innerHTML = `
-      <div class="settings-page-container">
-        
-        <!-- Header -->
-        <div class="settings-header">
-          <div class="settings-header-left">
-            <button class="btn-back-dashboard" id="btnSettingsBackDash">
-              ← Back to Dashboard
-            </button>
-            <h1 class="settings-title">Bag & Account Settings</h1>
-            <p class="settings-subtitle">Manage your profile, active days schedule, RFID bags and email alert preferences.</p>
-          </div>
+      <div class="db-page st-page">
+        <header class="st-header">
+          <button class="db-link st-back" id="btnSettingsBackDash">← Dashboard</button>
+          <h1 class="db-greeting">Settings</h1>
+        </header>
+        <div class="st-layout">
+          <nav class="st-nav" aria-label="Settings sections">
+            ${SETTINGS_SECTIONS.map(s => `
+              <button class="st-nav-btn ${this.activeTab === s.id ? 'active' : ''}" data-tab="${s.id}" ${this.activeTab === s.id ? 'aria-current="page"' : ''}>
+                ${icon(s.icon)}<span>${s.label}</span>
+              </button>`).join('')}
+          </nav>
+          <div class="st-content">${this.renderSection()}</div>
         </div>
+      </div>`;
 
-        <!-- Navigation Tabs -->
-        <div class="settings-tabs-bar">
-          <button class="settings-tab-btn ${this.activeTab === 'profile' ? 'active' : ''}" data-tab="profile">
-            <span>Profile</span>
-          </button>
-          <button class="settings-tab-btn ${this.activeTab === 'schedule' ? 'active' : ''}" data-tab="schedule">
-            <span>Active Schedule</span>
-          </button>
-          <button class="settings-tab-btn ${this.activeTab === 'bags' ? 'active' : ''}" data-tab="bags">
-            <span>Bags & RFID Items</span>
-          </button>
-          <button class="settings-tab-btn ${this.activeTab === 'notifications' ? 'active' : ''}" data-tab="notifications">
-            <span>Notifications</span>
-          </button>
-          <button class="settings-tab-btn ${this.activeTab === 'connection' ? 'active' : ''}" data-tab="connection">
-            <span>Device & Server</span>
-          </button>
-        </div>
-
-        <!-- Tab Content Views -->
-        <div class="settings-content-card">
-          ${this.renderActiveTabContent(user)}
-        </div>
-
-      </div>
-    `;
-
-    this.bindSettingsEvents(user);
+    this.bindSettingsEvents();
   }
 
-  renderActiveTabContent(user) {
-    if (this.activeTab === 'profile') {
-      return `
-        <div class="settings-tab-view fade-in">
-          <h2 class="tab-view-title">Profile Information</h2>
-          <p class="tab-view-desc">Your verified account credentials and primary daily routine.</p>
-
-          <form id="formUserProfile" class="styled-form-grid">
-            <div class="form-group">
-              <label class="input-label">Full Name</label>
-              <input type="text" id="setUserName" class="styled-text-input" value="${user.name}">
-            </div>
-
-            <div class="form-group">
-              <label class="input-label">Email Address (Google Verified)</label>
-              <input type="email" class="styled-text-input" value="${user.email}" disabled>
-              <span class="input-hint">Google authenticated accounts cannot change verified primary email.</span>
-            </div>
-
-            <div class="form-group">
-              <label class="input-label">User Type Routine</label>
-              <select id="setUserType" class="styled-bag-select">
-                <option value="employee" ${user.userType === 'employee' ? 'selected' : ''}>Employee (Corporate / Office)</option>
-                <option value="student" ${user.userType === 'student' ? 'selected' : ''}>Student (College / School)</option>
-                <option value="worker" ${user.userType === 'worker' ? 'selected' : ''}>Worker (Field / Operations)</option>
-                <option value="other" ${user.userType === 'other' ? 'selected' : ''}>Others (Custom / Travel)</option>
-              </select>
-            </div>
-
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">
-                <span>Save Profile Changes</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      `;
+  renderSection() {
+    switch (this.activeTab) {
+      case 'schedule': return this.renderSchedule();
+      case 'bags': return this.renderBags();
+      case 'notifications': return this.renderNotifications();
+      case 'connection': return this.renderConnection();
+      default: return this.renderProfile();
     }
+  }
 
-    if (this.activeTab === 'schedule') {
-      const activeDays = (this.schedule && this.schedule.activeDays) || ['mon', 'tue', 'wed', 'thu', 'fri'];
-      const startTime = (this.schedule && this.schedule.startTime) || '08:30';
-      const endTime = (this.schedule && this.schedule.endTime) || '17:30';
-
-      const dayLabels = [
-        { code: 'mon', label: 'Mon' },
-        { code: 'tue', label: 'Tue' },
-        { code: 'wed', label: 'Wed' },
-        { code: 'thu', label: 'Thu' },
-        { code: 'fri', label: 'Fri' },
-        { code: 'sat', label: 'Sat' },
-        { code: 'sun', label: 'Sun' }
-      ];
-
-      return `
-        <div class="settings-tab-view fade-in">
-          <h2 class="tab-view-title">Active Schedule Settings</h2>
-          <p class="tab-view-desc">Select which days of the week BeePack should run packing checks.</p>
-
-          <form id="formUserSchedule" class="styled-form-grid">
-            <div class="form-group">
-              <label class="input-label">Active Days</label>
-              <div class="days-pills-row" id="setDaysPicker">
-                ${dayLabels.map(d => `
-                  <button type="button" class="day-pill ${activeDays.includes(d.code) ? 'selected' : ''}" data-day="${d.code}">
-                    <span class="day-check">${activeDays.includes(d.code) ? '✓' : ''}</span>
-                    <span>${d.label}</span>
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-
-            <div class="time-range-row">
-              <div class="time-input-group">
-                <label class="input-label">Start Time</label>
-                <input type="time" id="setStartTime" class="styled-time-input" value="${startTime}">
-              </div>
-              <div class="time-input-group">
-                <label class="input-label">End Time</label>
-                <input type="time" id="setEndTime" class="styled-time-input" value="${endTime}">
-              </div>
-            </div>
-
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">
-                <span>Save Schedule</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      `;
-    }
-
-    if (this.activeTab === 'bags') {
-      return `
-        <div class="settings-tab-view fade-in">
-          <div class="tab-view-header-row">
-            <div>
-              <h2 class="tab-view-title">Bags & Belongings</h2>
-              <p class="tab-view-desc">Manage registered RFID items and your smart backpacks.</p>
-            </div>
-            <button class="btn-primary" id="btnAddNewBagModal">+ Create New Bag</button>
+  renderProfile() {
+    const e = SettingsManager.esc;
+    const user = window.authManager.user || {};
+    const current = user.userType || user.useCase || 'student';
+    return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Profile</h2><p>How BeePack greets you and which items it suggests.</p></div>
+        <form id="formUserProfile" class="st-form">
+          <label class="st-field">Name
+            <input type="text" id="setUserName" class="db-input" value="${e(user.name)}" maxlength="60" required>
+          </label>
+          <div class="st-field">Email
+            <div class="st-readonly">${e(user.email)}</div>
+            <span class="st-hint">This is the email you sign in with. It can't be changed here.</span>
           </div>
+          <div class="st-field">I use BeePack as a
+            <div class="st-options" role="radiogroup">
+              ${USER_TYPES.map(t => `
+                <label class="st-option ${current === t.id ? 'selected' : ''}">
+                  <input type="radio" name="setUserType" value="${t.id}" ${current === t.id ? 'checked' : ''}>
+                  <strong>${t.label}</strong><span>${t.hint}</span>
+                </label>`).join('')}
+            </div>
+          </div>
+          <div class="st-actions"><button type="submit" class="btn-primary">Save changes</button></div>
+        </form>
+      </section>
+      <section class="db-card st-card st-signout">
+        <div><h3>Sign out</h3><p>Sign out of BeePack on this device.</p></div>
+        <button class="btn-secondary" id="btnSettingsSignOut">Sign out</button>
+      </section>`;
+  }
 
-          <div class="bags-management-list">
-            ${this.bags.map(bag => {
-              const bagItems = this.items.filter(i => i.bagId === bag.id);
-              return `
-                <div class="bag-accordion-card" data-bag-id="${bag.id}">
-                  <div class="bag-card-top">
-                    <div class="bag-name-zone">
-                      <span class="bag-icon-symbol">🎒</span>
-                      <strong class="bag-title-text">${bag.name}</strong>
-                      <span class="bag-items-badge">${bagItems.length} RFID Items</span>
-                    </div>
-                    <div class="bag-card-actions">
-                      <button class="btn-secondary btn-sm btn-add-item-modal" data-bag-id="${bag.id}">+ Add Item</button>
-                      <button class="btn-secondary btn-sm btn-delete-bag text-danger" data-bag-id="${bag.id}">Delete Bag</button>
-                    </div>
-                  </div>
+  renderSchedule() {
+    const s = this.schedule || {};
+    const active = s.activeDays || ['mon', 'tue', 'wed', 'thu', 'fri'];
+    return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Schedule</h2><p>On these days BeePack checks your bag and alerts you if something's missing.</p></div>
+        <form id="formUserSchedule" class="st-form">
+          <div class="st-field">Bag days
+            <div class="st-days" id="setDaysPicker">
+              ${WEEK_DAYS.map(d => `
+                <button type="button" class="st-day ${active.includes(d.code) ? 'selected' : ''}" data-day="${d.code}" aria-pressed="${active.includes(d.code)}" title="${d.label}">${d.short}</button>`).join('')}
+            </div>
+          </div>
+          <div class="st-row">
+            <label class="st-field">Leave around
+              <input type="time" id="setStartTime" class="db-input" value="${s.startTime || '08:30'}">
+            </label>
+            <label class="st-field">Back around
+              <input type="time" id="setEndTime" class="db-input" value="${s.endTime || '17:30'}">
+            </label>
+          </div>
+          <div class="st-actions"><button type="submit" class="btn-primary">Save schedule</button></div>
+        </form>
+      </section>`;
+  }
 
-                  <!-- Items Table Inside Bag -->
-                  <div class="bag-items-table">
-                    ${bagItems.length === 0 ? `
-                      <p class="no-items-text">No belongings registered yet. Click "+ Add Item" to pair an RFID tag.</p>
-                    ` : `
-                      <div class="items-table-header">
-                        <span>Belonging Name</span>
-                        <span>Category</span>
-                        <span>RFID UID</span>
-                        <span>Actions</span>
-                      </div>
-                      ${bagItems.map(item => `
-                        <div class="item-table-row" data-item-id="${item.id}">
-                          <div class="item-name-cell">
-                            <strong>${item.name}</strong>
-                          </div>
-                          <div class="item-cat-cell">${item.category || 'General'}</div>
-                          <div class="item-uid-cell">
-                            ${item.rfidPairedAt
-                              ? `<span class="uid-tag-pill">${item.rfidUid}</span><span class="tag-paired-mark">✓ Paired</span>`
-                              : `<span class="uid-tag-pill is-demo" title="Placeholder UID: pair a real tag so the bag can detect this item">Not paired</span>`}
-                          </div>
-                          <div class="item-actions-cell">
-                            <button class="btn-text-action btn-pair-tag" data-item-id="${item.id}">${item.rfidPairedAt ? 'Re-pair Tag' : 'Pair Tag'}</button>
-                            <button class="btn-text-action text-danger btn-delete-item" data-item-id="${item.id}">Remove</button>
-                          </div>
-                        </div>
-                      `).join('')}
-                    `}
-                  </div>
+  renderBags() {
+    const e = SettingsManager.esc;
+    return `
+      ${this.bags.map(bag => {
+        const items = this.items.filter(i => i.bagId === bag.id);
+        return `
+          <section class="db-card st-card st-bag" data-bag-id="${e(bag.id)}">
+            <div class="st-bag-head">
+              <div>
+                <h2>${e(bag.name)}</h2>
+                <p>${items.length} ${items.length === 1 ? 'item' : 'items'} · ${items.filter(i => i.rfidPairedAt).length} with a tag</p>
+              </div>
+              <button class="st-danger-link" data-delete-bag="${e(bag.id)}">Delete bag</button>
+            </div>
+            ${items.length === 0 ? `<p class="db-empty">No items yet. Add the things you carry in this bag.</p>` : `
+              <ul class="st-items">
+                ${items.map(item => `
+                  <li class="st-item">
+                    <div class="st-item-main">
+                      <span class="st-item-name">${e(item.name)}</span>
+                      ${item.rfidPairedAt
+                        ? `<span class="st-tag is-paired">✓ Tag ${e(item.rfidUid)}</span>`
+                        : `<span class="st-tag">No tag paired</span>`}
+                    </div>
+                    <div class="st-item-actions">
+                      <button class="${item.rfidPairedAt ? 'st-text-btn' : 'db-pill is-unpaired'} btn-pair-tag" data-item-id="${e(item.id)}">${item.rfidPairedAt ? 'Re-pair' : 'Pair tag'}</button>
+                      <button class="st-text-btn st-danger-link" data-delete-item="${e(item.id)}">Remove</button>
+                    </div>
+                  </li>`).join('')}
+              </ul>`}
+            <form class="st-inline-form" data-add-item="${e(bag.id)}">
+              <input type="text" class="db-input" name="itemName" placeholder="Add an item, e.g. Water bottle" maxlength="60" required aria-label="New item name">
+              <button type="submit" class="btn-secondary">Add & pair</button>
+            </form>
+          </section>`;
+      }).join('')}
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>New bag</h2><p>Track another bag, like a gym bag or travel backpack.</p></div>
+        <form class="st-inline-form" id="formNewBag">
+          <input type="text" class="db-input" id="newBagName" placeholder="Bag name, e.g. Gym Duffel" maxlength="40" required aria-label="New bag name">
+          <button type="submit" class="btn-primary">Create bag</button>
+        </form>
+      </section>`;
+  }
+
+  renderNotifications() {
+    const e = SettingsManager.esc;
+    const user = window.authManager.user || {};
+    const st = this.notificationSettings || {};
+    const masterOn = st.emailEnabled !== false;
+    return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Notifications</h2><p>Alerts are emailed to <strong>${e(user.email)}</strong>. Changes save automatically.</p></div>
+        <div class="st-toggles">
+          ${NOTIFICATION_OPTIONS.map(o => {
+            const on = st[o.key] !== false;
+            const disabled = o.key !== 'emailEnabled' && !masterOn;
+            return `
+              <label class="st-toggle-row ${disabled ? 'is-disabled' : ''}">
+                <div><strong>${o.title}</strong><span>${o.desc}</span></div>
+                <span class="switch">
+                  <input type="checkbox" data-notif-key="${o.key}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+                  <span class="slider"></span>
+                </span>
+              </label>`;
+          }).join('')}
+        </div>
+      </section>`;
+  }
+
+  // Each bag's secret device key, which the ESP32 sends with every request
+  renderDeviceKeys() {
+    const e = SettingsManager.esc;
+    const withKeys = this.bags.filter(b => b.deviceKey);
+    return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Bag devices</h2><p>Each bag's BeePack device needs its bag's key. Enter it on the device's setup page (join the <strong>BeePack-Setup</strong> Wi-Fi) or send <code>KEY:&lt;key&gt;</code> to it over USB.</p></div>
+        ${withKeys.length === 0 ? `<p class="db-empty">${this.bags.length ? 'Device keys come from the BeePack server. Connect to it above to get them.' : 'Create a bag first.'}</p>` : `
+          <ul class="st-keys">
+            ${withKeys.map(b => `
+              <li class="st-key-row">
+                <div class="st-key-main">
+                  <span class="st-item-name">${e(b.name)}</span>
+                  <code class="st-key" data-key="${e(b.deviceKey)}" data-shown="false">${e(b.deviceKey.slice(0, 7))}••••••••••••</code>
                 </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    if (this.activeTab === 'notifications') {
-      const emailEnabled = this.notificationSettings ? this.notificationSettings.emailEnabled : true;
-      const notifyOnMissing = this.notificationSettings ? this.notificationSettings.notifyOnMissing : true;
-
-      return `
-        <div class="settings-tab-view fade-in">
-          <h2 class="tab-view-title">Notification Channels</h2>
-          <p class="tab-view-desc">Configure automated alerts when items are missing on active days.</p>
-
-          <form id="formUserNotifications" class="styled-form-grid">
-            <div class="toggle-setting-row">
-              <div class="toggle-info">
-                <strong class="toggle-title">Email Notifications</strong>
-                <p class="toggle-desc">Send alert email to <strong>${user.email}</strong> before departure if items are missing.</p>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="chkEmailEnabled" ${emailEnabled ? 'checked' : ''}>
-                <span class="slider"></span>
-              </label>
-            </div>
-
-            <div class="toggle-setting-row">
-              <div class="toggle-info">
-                <strong class="toggle-title">Active Day Only Filter</strong>
-                <p class="toggle-desc">Suppress notifications on non-working or inactive days.</p>
-              </div>
-              <label class="switch">
-                <input type="checkbox" id="chkActiveOnly" ${notifyOnMissing ? 'checked' : ''}>
-                <span class="slider"></span>
-              </label>
-            </div>
-
-            <div class="form-actions">
-              <button type="submit" class="btn-primary">
-                <span>Save Notification Preferences</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      `;
-    }
-
-    if (this.activeTab === 'connection') {
-      const lb = window.beepackLocalBackend;
-      const serverUrl = lb ? lb.getServerUrl() : '';
-      const mode = serverUrl ? `Synced with server <strong>${serverUrl}</strong>` : 'On-device only (data stays on this phone)';
-
-      return `
-        <div class="settings-tab-view fade-in">
-          <h2 class="tab-view-title">Device & Server</h2>
-          <p class="tab-view-desc">The ESP32 bag sends scans and zipper events to the BeePack Node server. Point the app at the same server to see live hardware data.</p>
-
-          <form id="formServerConnection" class="styled-form-grid">
-            <div class="form-group">
-              <label class="input-label">Current Mode</label>
-              <p class="toggle-desc">${mode}</p>
-            </div>
-
-            <div class="form-group">
-              <label class="input-label" for="setServerUrl">Backend Server URL</label>
-              <input type="url" id="setServerUrl" class="styled-text-input" value="${serverUrl}" placeholder="http://192.168.1.20:3000">
-              <span class="input-hint">Use the same URL you set on the ESP32 (SERVER:&lt;url&gt;). Phone and server must be on the same Wi-Fi. Leave empty for on-device mode.</span>
-              <span class="input-hint" id="serverTestResult"></span>
-            </div>
-
-            <div class="form-actions">
-              <button type="button" class="btn-secondary" id="btnTestServer">Test Connection</button>
-              <button type="submit" class="btn-primary"><span>Save & Sign In Again</span></button>
-            </div>
-          </form>
-        </div>
-      `;
-    }
+                <div class="st-item-actions">
+                  <button class="st-text-btn" data-key-show>Show</button>
+                  <button class="st-text-btn" data-key-copy="${e(b.deviceKey)}">Copy</button>
+                  <button class="st-text-btn st-danger-link" data-key-regen="${e(b.id)}">New key</button>
+                </div>
+              </li>`).join('')}
+          </ul>
+          <p class="st-hint">Getting a new key disconnects the device until you enter the new one on it.</p>`}
+      </section>`;
   }
 
-  bindSettingsEvents(user) {
-    // Back to Dashboard
-    const btnBack = document.getElementById('btnSettingsBackDash');
-    if (btnBack) {
-      btnBack.addEventListener('click', () => {
-        if (window.appViewManager) window.appViewManager.switchView('dashboard');
-      });
+  renderConnection() {
+    const e = SettingsManager.esc;
+    const lb = window.beepackLocalBackend;
+    const serverUrl = lb ? lb.getServerUrl() : '';
+    const inApp = !!(lb && lb.isNativeMobileApp && lb.isNativeMobileApp());
+
+    // On the web the page is served by the BeePack server itself, so there's
+    // nothing to configure; the address form only applies to the phone app.
+    if (!inApp) {
+      return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Device & server</h2><p>Your bag's BeePack device sends checks to this server.</p></div>
+        <div class="st-status-line"><span class="db-device-dot on"></span>Connected to <strong>${e(window.location.origin)}</strong></div>
+        <p class="st-hint">To use the BeePack phone app with this server, enter this address in the app under Settings → Device &amp; server. The phone must be on the same network.</p>
+      </section>
+      ${this.renderDeviceKeys()}`;
     }
 
-    // Tab Switching
-    this.container.querySelectorAll('.settings-tab-btn').forEach(btn => {
+    return `
+      <section class="db-card st-card">
+        <div class="st-card-head"><h2>Device & server</h2><p>Your bag's BeePack device sends checks to the BeePack server. Point the app at the same server to see them live.</p></div>
+        <div class="st-status-line">
+          <span class="db-device-dot ${serverUrl ? 'on' : ''}"></span>
+          ${serverUrl ? `Synced with <strong>${e(serverUrl)}</strong>` : 'On this device only (data stays on this phone)'}
+        </div>
+        <form id="formServerConnection" class="st-form">
+          <label class="st-field">Server address
+            <input type="url" id="setServerUrl" class="db-input" value="${e(serverUrl)}" placeholder="http://192.168.1.20:3000">
+            <span class="st-hint">Use the same address you set on the bag's device. Leave empty to keep data on this device.</span>
+          </label>
+          <p class="st-hint" id="serverTestResult" role="status"></p>
+          <div class="st-actions">
+            <button type="button" class="btn-secondary" id="btnTestServer">Test connection</button>
+            <button type="submit" class="btn-primary">Save & sign in again</button>
+          </div>
+        </form>
+      </section>
+      ${this.renderDeviceKeys()}`;
+  }
+
+  // ---- events --------------------------------------------------------------
+
+  // Two-step delete on the same button, instead of a browser confirm() dialog
+  armConfirm(btn, action) {
+    if (btn.dataset.armed === 'true') {
+      btn.disabled = true;
+      action();
+      return;
+    }
+    const original = btn.textContent;
+    btn.dataset.armed = 'true';
+    btn.textContent = 'Confirm?';
+    btn.classList.add('armed');
+    setTimeout(() => {
+      if (!btn.isConnected) return;
+      btn.dataset.armed = 'false';
+      btn.textContent = original;
+      btn.classList.remove('armed');
+    }, 3500);
+  }
+
+  async pairItemTag(itemId) {
+    if (!window.tagPairing) return;
+    const item = this.items.find(i => i.id === itemId);
+    const result = await window.tagPairing.pair({ itemId, itemName: item ? item.name : 'this item' });
+    let saved = !!(result && result.linked);
+    if (result && !result.linked) {
+      const data = await this.api(`/api/user/items/${encodeURIComponent(itemId)}`, { method: 'PUT', body: JSON.stringify({ rfidUid: result.uid }) }).catch(() => ({}));
+      saved = !!data.success;
+      if (!saved) this.toast(data.error || 'Could not save the tag.', 'error');
+    }
+    if (saved) this.toast('Tag paired');
+    await this.loadSettingsData();
+  }
+
+  bindSettingsEvents() {
+    const c = this.container;
+    const byId = (id) => document.getElementById(id);
+
+    const back = byId('btnSettingsBackDash');
+    if (back) back.addEventListener('click', () => window.appViewManager && window.appViewManager.switchView('dashboard'));
+
+    c.querySelectorAll('.st-nav-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         this.activeTab = btn.getAttribute('data-tab');
         this.render();
       });
     });
 
-    const token = window.authManager.token;
-
-    // Profile Form
-    const formProfile = document.getElementById('formUserProfile');
+    // Profile
+    const formProfile = byId('formUserProfile');
     if (formProfile) {
+      formProfile.querySelectorAll('.st-option input').forEach(input => {
+        input.addEventListener('change', () => {
+          formProfile.querySelectorAll('.st-option').forEach(o => o.classList.toggle('selected', o.contains(input) && input.checked));
+        });
+      });
       formProfile.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const name = document.getElementById('setUserName').value;
-        const userType = document.getElementById('setUserType').value;
-        const res = await fetch('/api/user/profile', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ name, userType })
-        });
-        const data = await res.json();
+        const name = byId('setUserName').value.trim();
+        const typeInput = formProfile.querySelector('input[name="setUserType"]:checked');
+        const data = await this.api('/api/user/profile', { method: 'PUT', body: JSON.stringify({ name, userType: typeInput ? typeInput.value : undefined }) }).catch(() => ({}));
         if (data.success) {
           window.authManager.user = data.user;
-          alert("Profile updated successfully!");
+          if (window.authManager.updateNavAuthState) window.authManager.updateNavAuthState();
+          this.toast('Profile saved');
+        } else {
+          this.toast(data.error || 'Could not save your profile.', 'error');
         }
       });
     }
+    const signOut = byId('btnSettingsSignOut');
+    if (signOut) signOut.addEventListener('click', () => window.authManager.logout());
 
-    // Schedule Form
-    const formSchedule = document.getElementById('formUserSchedule');
+    // Schedule
+    const formSchedule = byId('formUserSchedule');
     if (formSchedule) {
-      const dayPills = formSchedule.querySelectorAll('.day-pill');
-      dayPills.forEach(pill => {
-        pill.addEventListener('click', () => {
-          pill.classList.toggle('selected');
-          pill.querySelector('.day-check').innerText = pill.classList.contains('selected') ? '✓' : '';
+      formSchedule.querySelectorAll('.st-day').forEach(day => {
+        day.addEventListener('click', () => {
+          day.classList.toggle('selected');
+          day.setAttribute('aria-pressed', day.classList.contains('selected'));
         });
       });
-
       formSchedule.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const selectedDays = Array.from(formSchedule.querySelectorAll('.day-pill.selected')).map(p => p.getAttribute('data-day'));
-        const startTime = document.getElementById('setStartTime').value;
-        const endTime = document.getElementById('setEndTime').value;
-
-        const res = await fetch('/api/user/schedule', {
+        const activeDays = Array.from(formSchedule.querySelectorAll('.st-day.selected')).map(d => d.getAttribute('data-day'));
+        if (activeDays.length === 0) {
+          this.toast('Pick at least one bag day.', 'error');
+          return;
+        }
+        const data = await this.api('/api/user/schedule', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ activeDays: selectedDays, startTime, endTime })
-        });
-        const data = await res.json();
+          body: JSON.stringify({ activeDays, startTime: byId('setStartTime').value, endTime: byId('setEndTime').value })
+        }).catch(() => ({}));
         if (data.success) {
           this.schedule = data.schedule;
-          alert("Schedule updated successfully!");
-        }
-      });
-    }
-
-    // Create New Bag
-    const btnNewBag = document.getElementById('btnAddNewBagModal');
-    if (btnNewBag) {
-      btnNewBag.addEventListener('click', async () => {
-        const bagName = prompt("Enter a name for your new bag (e.g. 'Gym Duffel' or 'Camera Bag'):");
-        if (!bagName || !bagName.trim()) return;
-
-        const res = await fetch('/api/user/bags', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ name: bagName.trim() })
-        });
-        const data = await res.json();
-        if (data.success) {
-          await this.loadSettingsData();
-        }
-      });
-    }
-
-    // Delete Bag
-    this.container.querySelectorAll('.btn-delete-bag').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const bagId = btn.getAttribute('data-bag-id');
-        if (!confirm("Are you sure you want to delete this bag and all its registered items?")) return;
-
-        await fetch(`/api/user/bags/${bagId}`, {
-          method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        await this.loadSettingsData();
-      });
-    });
-
-    // Pair a physical tag with an item. The server links it when the tag comes
-    // from the reader; a hand-typed UID is saved here.
-    const pairItemTag = async (itemId, itemName) => {
-      if (!window.tagPairing) return;
-      const result = await window.tagPairing.pair({ itemId, itemName });
-      if (result && !result.linked) {
-        const res = await fetch(`/api/user/items/${itemId}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ rfidUid: result.uid })
-        });
-        const data = await res.json();
-        if (!data.success) alert(data.error || 'Could not save the tag.');
-      }
-      await this.loadSettingsData();
-    };
-
-    // Add Item to Bag, then pair its tag
-    this.container.querySelectorAll('.btn-add-item-modal').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const bagId = btn.getAttribute('data-bag-id');
-        const itemName = prompt("Enter item name (e.g. 'Laptop', 'Keys', 'Charger'):");
-        if (!itemName || !itemName.trim()) return;
-
-        const res = await fetch('/api/user/items', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ bagId, name: itemName.trim() })
-        });
-        const data = await res.json();
-        if (data.success && data.item) {
-          await pairItemTag(data.item.id, data.item.name);
+          this.toast('Schedule saved');
         } else {
-          alert(data.error || 'Could not add the item.');
-          await this.loadSettingsData();
-        }
-      });
-    });
-
-    // Delete Item
-    this.container.querySelectorAll('.btn-delete-item').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const itemId = btn.getAttribute('data-item-id');
-        if (!confirm("Remove this item from bag?")) return;
-
-        await fetch(`/api/user/items/${itemId}`, {
-          method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        await this.loadSettingsData();
-      });
-    });
-
-    // Pair / re-pair a tag for an existing item
-    this.container.querySelectorAll('.btn-pair-tag').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const itemId = btn.getAttribute('data-item-id');
-        const item = this.items.find(i => i.id === itemId);
-        pairItemTag(itemId, item ? item.name : 'this item');
-      });
-    });
-
-    // Notifications Form
-    const formNotif = document.getElementById('formUserNotifications');
-    if (formNotif) {
-      formNotif.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const emailEnabled = document.getElementById('chkEmailEnabled').checked;
-        const notifyOnMissing = document.getElementById('chkActiveOnly').checked;
-
-        const res = await fetch('/api/user/notifications/settings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-          body: JSON.stringify({ emailEnabled, notifyOnMissing })
-        });
-        const data = await res.json();
-        if (data.success) {
-          alert("Notification preferences saved!");
+          this.toast(data.error || 'Could not save your schedule.', 'error');
         }
       });
     }
 
-    // Device & Server connection
-    const formServer = document.getElementById('formServerConnection');
+    // Bags & items
+    const formNewBag = byId('formNewBag');
+    if (formNewBag) {
+      formNewBag.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = byId('newBagName').value.trim();
+        if (!name) return;
+        const data = await this.api('/api/user/bags', { method: 'POST', body: JSON.stringify({ name }) }).catch(() => ({}));
+        if (data.success) {
+          this.toast('Bag created');
+          await this.loadSettingsData();
+        } else {
+          this.toast(data.error || 'Could not create the bag.', 'error');
+        }
+      });
+    }
+
+    c.querySelectorAll('[data-add-item]').forEach(form => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = form.itemName.value.trim();
+        if (!name) return;
+        const data = await this.api('/api/user/items', { method: 'POST', body: JSON.stringify({ bagId: form.getAttribute('data-add-item'), name }) }).catch(() => ({}));
+        if (data.success && data.item) {
+          this.items.push(data.item);
+          await this.pairItemTag(data.item.id);
+        } else {
+          this.toast(data.error || 'Could not add the item.', 'error');
+        }
+      });
+    });
+
+    c.querySelectorAll('.btn-pair-tag').forEach(btn => {
+      btn.addEventListener('click', () => this.pairItemTag(btn.getAttribute('data-item-id')));
+    });
+
+    c.querySelectorAll('[data-delete-item]').forEach(btn => {
+      btn.addEventListener('click', () => this.armConfirm(btn, async () => {
+        await this.api(`/api/user/items/${encodeURIComponent(btn.getAttribute('data-delete-item'))}`, { method: 'DELETE' }).catch(() => {});
+        this.toast('Item removed');
+        await this.loadSettingsData();
+      }));
+    });
+
+    c.querySelectorAll('[data-delete-bag]').forEach(btn => {
+      btn.addEventListener('click', () => this.armConfirm(btn, async () => {
+        await this.api(`/api/user/bags/${encodeURIComponent(btn.getAttribute('data-delete-bag'))}`, { method: 'DELETE' }).catch(() => {});
+        this.toast('Bag deleted');
+        await this.loadSettingsData();
+      }));
+    });
+
+    // Notifications (auto-save)
+    c.querySelectorAll('[data-notif-key]').forEach(input => {
+      input.addEventListener('change', async () => {
+        const key = input.getAttribute('data-notif-key');
+        const data = await this.api('/api/notifications/settings', { method: 'PUT', body: JSON.stringify({ [key]: input.checked }) }).catch(() => ({}));
+        if (data.success) {
+          this.notificationSettings = data.settings || { ...(this.notificationSettings || {}), [key]: input.checked };
+          this.toast('Saved');
+          if (key === 'emailEnabled') this.render();
+        } else {
+          input.checked = !input.checked;
+          this.toast(data.error || "Couldn't save that change.", 'error');
+        }
+      });
+    });
+
+    // Device keys
+    c.querySelectorAll('[data-key-show]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const code = btn.closest('.st-key-row').querySelector('.st-key');
+        const shown = code.dataset.shown === 'true';
+        const key = code.dataset.key;
+        code.textContent = shown ? `${key.slice(0, 7)}••••••••••••` : key;
+        code.dataset.shown = String(!shown);
+        btn.textContent = shown ? 'Show' : 'Hide';
+      });
+    });
+    c.querySelectorAll('[data-key-copy]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(btn.getAttribute('data-key-copy'));
+          this.toast('Key copied');
+        } catch (err) {
+          this.toast("Couldn't copy. Use Show and copy it by hand.", 'error');
+        }
+      });
+    });
+    c.querySelectorAll('[data-key-regen]').forEach(btn => {
+      btn.addEventListener('click', () => this.armConfirm(btn, async () => {
+        const data = await this.api(`/api/user/bags/${encodeURIComponent(btn.getAttribute('data-key-regen'))}/device-key`, { method: 'POST' }).catch(() => ({}));
+        this.toast(data.success ? 'New key created. Enter it on the device.' : (data.error || "Couldn't create a new key."), data.success ? 'ok' : 'error');
+        await this.loadSettingsData();
+      }));
+    });
+
+    // Device & server
+    const formServer = byId('formServerConnection');
     if (formServer) {
-      const input = document.getElementById('setServerUrl');
-      const result = document.getElementById('serverTestResult');
+      const input = byId('setServerUrl');
+      const result = byId('serverTestResult');
       const normalize = (v) => (v || '').trim().replace(/\/+$/, '');
 
-      document.getElementById('btnTestServer').addEventListener('click', async () => {
+      byId('btnTestServer').addEventListener('click', async () => {
         const url = normalize(input.value);
-        if (!url) { result.innerText = 'Enter a server URL first.'; return; }
-        result.innerText = 'Testing...';
+        if (!url) { result.textContent = 'Enter a server address first.'; return; }
+        result.textContent = 'Testing…';
         try {
-          const res = await fetch(`${url}/api/lists`);
-          result.innerText = res.ok ? '✓ Server reachable.' : `✗ Server replied HTTP ${res.status}.`;
+          const res = await fetch(`${url}/api/health`);
+          result.textContent = res.ok ? '✓ Server reachable.' : `✗ Server replied with an error (HTTP ${res.status}).`;
         } catch (err) {
-          result.innerText = '✗ Could not reach server. Check the URL and that you are on the same Wi-Fi.';
+          result.textContent = "✗ Couldn't reach the server. Check the address and that you're on the same Wi-Fi.";
         }
       });
 
@@ -533,11 +552,10 @@ class SettingsManager {
         e.preventDefault();
         const url = normalize(input.value);
         if (url && !/^https?:\/\//i.test(url)) {
-          result.innerText = 'URL must start with http:// or https://';
+          result.textContent = 'The address must start with http:// or https://';
           return;
         }
-        // Sessions belong to one backend: sign out of the current one first,
-        // then switch and sign in again against the new one.
+        // Sessions belong to one server: sign out of this one first, then switch.
         window.authManager.logout();
         if (window.beepackLocalBackend) window.beepackLocalBackend.setServerUrl(url);
         window.authManager.openAuthModal();
