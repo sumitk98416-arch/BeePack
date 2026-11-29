@@ -18,7 +18,11 @@ class AppViewManager {
 
     // Handle hash-based navigation if present
     window.addEventListener('hashchange', () => this.handleHashRoute());
-    this.handleHashRoute();
+
+    // Wait for the saved session to be restored before routing, otherwise a
+    // reload on #dashboard / #settings sees no user yet and opens the sign-in modal.
+    const authReady = window.authManager && window.authManager.ready;
+    Promise.resolve(authReady).catch(() => {}).then(() => this.handleHashRoute());
   }
 
   handleHashRoute() {
@@ -89,6 +93,11 @@ class AppViewManager {
     if (this.landingView) this.landingView.style.display = viewName === 'landing' ? 'block' : 'none';
     if (this.dashboardView) this.dashboardView.style.display = viewName === 'dashboard' ? 'block' : 'none';
     if (this.settingsView) this.settingsView.style.display = viewName === 'settings' ? 'block' : 'none';
+
+    // The full-screen intro overlay must not cover the app views
+    if (viewName !== 'landing' && window.zipperGatewayManager) {
+      window.zipperGatewayManager.dismiss();
+    }
 
     // Update navbar active link styling
     document.querySelectorAll('.nav-links a').forEach(a => a.classList.remove('active'));

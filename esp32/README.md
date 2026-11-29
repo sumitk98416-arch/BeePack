@@ -4,8 +4,11 @@ This directory contains the ESP32 embedded software for the Smart Remembering Ba
 
 ## Sketches Included
 
-1. **`smart_bag_firmware.ino`**: Full production firmware with BLE GATT Server, MFRC522 multi-tag scanning loop, Reed switch trigger, Buzzer & LED control.
-2. **`uid_scanner_test.ino`**: Simple diagnostic sketch to scan RFID stickers/cards and print their exact HEX UIDs over Serial Monitor.
+Each sketch is in its own folder (Arduino IDE requires the folder name to match the `.ino`).
+
+1. **`smart_bag_wifi/smart_bag_wifi.ino`**: Wi-Fi firmware used with the mobile app. Sends scans and zipper events to the Node server. Set Wi-Fi and server URL over Serial (`WIFI:<ssid>|<password>`, `SERVER:<http://ip:3000>`) or via the `BeePack-Setup` access point at 192.168.4.1. In the app, set the same URL under **Settings → Device & Server**.
+2. **`smart_bag_firmware/smart_bag_firmware.ino`**: BLE firmware with GATT server, MFRC522 multi-tag scanning loop, reed switch trigger, buzzer & LED control. Web Bluetooth only works in desktop Chrome/Edge, not inside the mobile app.
+3. **`uid_scanner_test/uid_scanner_test.ino`**: Simple diagnostic sketch to scan RFID stickers/cards and print their exact HEX UIDs over Serial Monitor.
 
 ---
 
@@ -30,7 +33,7 @@ This directory contains the ESP32 embedded software for the Smart Remembering Ba
 
 ## Option B: Flashing via PlatformIO (VS Code / CLI)
 
-1. Open this `firmware/` folder in VS Code with the PlatformIO extension.
+1. Open this `esp32/` folder in VS Code with the PlatformIO extension. It builds `smart_bag_wifi/` by default; change `src_dir` in `platformio.ini` to build another sketch.
 2. Run build:
    ```bash
    pio run

@@ -20,14 +20,9 @@ class AuthManager {
       }
     } catch (e) {}
 
-    // Default pre-populated with user's Google account
-    return [
-      {
-        email: "murtazajamali07@gmail.com",
-        name: "Murtaza Jamali",
-        avatar: "https://ui-avatars.com/api/?name=Murtaza+Jamali&background=00E5FF&color=000&bold=true"
-      }
-    ];
+    // Fresh install: no remembered accounts. (Previously shipped a developer's
+    // real Gmail here, offering 1-click sign-in as them on every device.)
+    return [];
   }
 
   saveRecentAccount(account) {
@@ -469,7 +464,7 @@ class AuthManager {
               <label for="googleAuthEmail">Google Account Email</label>
               <div class="auth-input-wrapper">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>
-                <input type="email" id="googleAuthEmail" class="auth-input" placeholder="e.g. murtazajamali07@gmail.com" value="murtazajamali07@gmail.com" required autocomplete="email">
+                <input type="email" id="googleAuthEmail" class="auth-input" placeholder="e.g. you@gmail.com" value="" required autocomplete="email">
               </div>
               <div class="auth-error-msg" id="googleAuthEmailError">Please enter a valid Google email address.</div>
             </div>
@@ -639,5 +634,6 @@ class AuthManager {
 
 window.authManager = new AuthManager();
 document.addEventListener('DOMContentLoaded', () => {
-  window.authManager.init();
+  // Exposed so the router can wait for the session check before routing.
+  window.authManager.ready = window.authManager.init();
 });

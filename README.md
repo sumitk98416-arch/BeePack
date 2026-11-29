@@ -79,8 +79,9 @@ Contains the Express.js server providing REST APIs and business logic:
 
 ### ⚡ 3. `esp32/`
 Contains embedded firmware and hardware wiring documentation:
-- **`smart_bag_firmware.ino`**: Production Arduino/ESP32 sketch with SPI RFID polling, buzzer/LED feedback, and BLE GATT Service (`0x180F`).
-- **`uid_scanner_test.ino`**: Diagnostic sketch for testing MFRC522 tag UID detection over Serial.
+- **`smart_bag_wifi/`**: Wi-Fi firmware used with the mobile app. POSTs scans to `/api/hardware/scan` and zipper events to `/api/bag/event` on the Node server.
+- **`smart_bag_firmware/`**: BLE firmware (GATT service `4fafc201-1fb5-459e-8fcc-c5c9c331914b`) for Web Bluetooth in desktop Chrome.
+- **`uid_scanner_test/`**: Diagnostic sketch for testing MFRC522 tag UID detection over Serial.
 - **`platformio.ini`**: PlatformIO configuration file for ESP32 builds.
 - **`WIRING.md`**: Pinout connection table between ESP32 and MFRC522 RFID reader.
 
@@ -108,8 +109,9 @@ Persistent data storage layer:
 | **SCK** | GPIO 18 | SPI Clock |
 | **MOSI** | GPIO 23 | SPI Master Out Slave In |
 | **MISO** | GPIO 19 | SPI Master In Slave Out |
-| **BUZZER** | GPIO 21 (optional) | Audio beep on item scan |
-| **LED** | GPIO 2 (optional) | Visual indicator LED |
+| **REED SWITCH** | GPIO 4 | Zipper open/close sensor (to GND) |
+| **BUZZER** | GPIO 26 | Audio beep on item scan |
+| **RGB LED** | GPIO 27 / 14 / 12 | Red / Green / Blue status |
 
 ---
 

@@ -76,6 +76,9 @@ class SettingsManager {
           <button class="settings-tab-btn ${this.activeTab === 'notifications' ? 'active' : ''}" data-tab="notifications">
             <span>Notifications</span>
           </button>
+          <button class="settings-tab-btn ${this.activeTab === 'connection' ? 'active' : ''}" data-tab="connection">
+            <span>Device & Server</span>
+          </button>
         </div>
 
         <!-- Tab Content Views -->
@@ -287,6 +290,38 @@ class SettingsManager {
         </div>
       `;
     }
+
+    if (this.activeTab === 'connection') {
+      const lb = window.beepackLocalBackend;
+      const serverUrl = lb ? lb.getServerUrl() : '';
+      const mode = serverUrl ? `Synced with server <strong>${serverUrl}</strong>` : 'On-device only (data stays on this phone)';
+
+      return `
+        <div class="settings-tab-view fade-in">
+          <h2 class="tab-view-title">Device & Server</h2>
+          <p class="tab-view-desc">The ESP32 bag sends scans and zipper events to the BeePack Node server. Point the app at the same server to see live hardware data.</p>
+
+          <form id="formServerConnection" class="styled-form-grid">
+            <div class="form-group">
+              <label class="input-label">Current Mode</label>
+              <p class="toggle-desc">${mode}</p>
+            </div>
+
+            <div class="form-group">
+              <label class="input-label" for="setServerUrl">Backend Server URL</label>
+              <input type="url" id="setServerUrl" class="styled-text-input" value="${serverUrl}" placeholder="http://192.168.1.20:3000">
+              <span class="input-hint">Use the same URL you set on the ESP32 (SERVER:&lt;url&gt;). Phone and server must be on the same Wi-Fi. Leave empty for on-device mode.</span>
+              <span class="input-hint" id="serverTestResult"></span>
+            </div>
+
+            <div class="form-actions">
+              <button type="button" class="btn-secondary" id="btnTestServer">Test Connection</button>
+              <button type="submit" class="btn-primary"><span>Save & Sign In Again</span></button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
   }
 
   bindSettingsEvents(user) {
@@ -462,6 +497,40 @@ class SettingsManager {
         if (data.success) {
           alert("Notification preferences saved!");
         }
+      });
+    }
+
+    // Device & Server connection
+    const formServer = document.getElementById('formServerConnection');
+    if (formServer) {
+      const input = document.getElementById('setServerUrl');
+      const result = document.getElementById('serverTestResult');
+      const normalize = (v) => (v || '').trim().replace(/\/+$/, '');
+
+      document.getElementById('btnTestServer').addEventListener('click', async () => {
+        const url = normalize(input.value);
+        if (!url) { result.innerText = 'Enter a server URL first.'; return; }
+        result.innerText = 'Testing...';
+        try {
+          const res = await fetch(`${url}/api/lists`);
+          result.innerText = res.ok ? '✓ Server reachable.' : `✗ Server replied HTTP ${res.status}.`;
+        } catch (err) {
+          result.innerText = '✗ Could not reach server. Check the URL and that you are on the same Wi-Fi.';
+        }
+      });
+
+      formServer.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const url = normalize(input.value);
+        if (url && !/^https?:\/\//i.test(url)) {
+          result.innerText = 'URL must start with http:// or https://';
+          return;
+        }
+        // Sessions belong to one backend: sign out of the current one first,
+        // then switch and sign in again against the new one.
+        window.authManager.logout();
+        if (window.beepackLocalBackend) window.beepackLocalBackend.setServerUrl(url);
+        window.authManager.openAuthModal();
       });
     }
   }

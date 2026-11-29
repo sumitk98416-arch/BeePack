@@ -541,6 +541,22 @@
     return fired;
   }
 
+  // Mirrors findBagForHardware() in backend/server.js: prefer the user's own bag,
+  // then the most recently registered bag for this hardware (not the demo seed).
+  function findBagForHardware(db, hardwareId, userId) {
+    const bags = db.bags || [];
+    if (hardwareId && userId) {
+      const own = bags.find((b) => b.hardwareId === hardwareId && b.userId === userId);
+      if (own) return own;
+    }
+    if (hardwareId) {
+      for (let i = bags.length - 1; i >= 0; i--) {
+        if (bags[i].hardwareId === hardwareId) return bags[i];
+      }
+    }
+    return null;
+  }
+
   function jsonResponse(status, body) {
     return new Response(JSON.stringify(body), {
       status,
@@ -1082,7 +1098,8 @@
     if (upperMethod === 'POST' && pathname === '/api/hardware/scan') {
       const { hardwareId, tags = [], battery = 95 } = body;
       const db = getDb();
-      const bag = db.bags.find((b) => b.hardwareId === hardwareId) || db.bags[0];
+      const bag = findBagForHardware(db, hardwareId) || db.bags[db.bags.length - 1];
+      if (!bag) return jsonResponse(404, { success: false, error: 'No bag registered for this hardware. Complete onboarding first.' });
       const user = db.users.find((u) => u.id === bag.userId) || db.users[0];
       const expectedItems = db.items.filter((i) => i.bagId === bag.id);
       const cleanUids = tags.map((t) => String(t).trim().toUpperCase().replace(/[^0-9A-F]/g, ''));
@@ -1181,7 +1198,7 @@
       const eventTimestamp = timestamp || new Date().toISOString();
       const db = getDb();
       let targetUserId = userId || (reqUser ? (reqUser.userId || reqUser.id) : null);
-      let bag = hardwareId ? db.bags.find((b) => b.hardwareId === hardwareId && (!targetUserId || b.userId === targetUserId)) || db.bags.find((b) => b.hardwareId === hardwareId) : null;
+      const bag = findBagForHardware(db, hardwareId, targetUserId);
       if (!targetUserId) targetUserId = bag ? bag.userId : (db.users[0] ? db.users[0].userId : 'usr_demo_01');
       const activityRecord = {
         activityId: `act_${Date.now()}_${Math.floor(Math.random() * 1000)}`, id: `act_${Date.now()}`,

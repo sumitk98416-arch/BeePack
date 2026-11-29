@@ -103,7 +103,7 @@ class DashboardManager {
 
   render() {
     if (!this.container) return;
-    const user = window.authManager.user || { name: "Murtaza Jamali", email: "murtazajamali07@gmail.com" };
+    const user = window.authManager.user || { name: "Guest", email: "" };
 
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const now = new Date();

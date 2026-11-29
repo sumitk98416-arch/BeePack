@@ -78,9 +78,12 @@ class ZipperGatewayManager {
 
   async notifyBagEvent(eventType) {
     try {
+      // The landing-page zipper is an animation, not the physical bag: only
+      // log it for a signed-in user, or every visitor would fire a "bag opened"
+      // event and email at whoever owns the real ESP32 bag.
       const token = localStorage.getItem('rb_session_token');
-      const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (!token) return;
+      const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` };
 
       const res = await fetch('/api/bag/event', {
         method: 'POST',
@@ -107,7 +110,7 @@ class ZipperGatewayManager {
 
   showEmailToast(eventType) {
     const isOpened = eventType === 'OPEN';
-    const email = (window.authManager && window.authManager.user) ? window.authManager.user.email : 'murtazajamali07@gmail.com';
+    const email = (window.authManager && window.authManager.user) ? window.authManager.user.email : 'your inbox';
     
     let toast = document.getElementById('bagEmailToast');
     if (!toast) {
@@ -141,19 +144,29 @@ class ZipperGatewayManager {
     }, 4500);
   }
 
+  // Hide the intro overlay without logging a bag event (used when the app
+  // routes straight to Dashboard/Settings, e.g. after a reload).
+  dismiss() {
+    if (this.isUnzipped) return;
+    this.isUnzipped = true;
+    if (this.slider) this.slider.style.top = '88%';
+    if (this.trackGlow) this.trackGlow.style.height = '88%';
+    if (this.gateway) this.gateway.classList.add('unzipped');
+  }
+
   unzip(immediate = false) {
     if (this.isUnzipped) return;
+
+    if (immediate) {
+      this.dismiss();
+      this.notifyBagEvent('OPEN');
+      return;
+    }
+
     this.isUnzipped = true;
 
     // Trigger backend Bag Opened event + Email
     this.notifyBagEvent('OPEN');
-
-    if (immediate) {
-      if (this.slider) this.slider.style.top = '88%';
-      if (this.trackGlow) this.trackGlow.style.height = '88%';
-      if (this.gateway) this.gateway.classList.add('unzipped');
-      return;
-    }
 
     // Stage 1: Slide down zipper pull tab with glowing trail
     if (this.slider) {

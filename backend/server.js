@@ -833,15 +833,33 @@ app.post('/api/bag/check', optionalAuth, (req, res) => {
   });
 });
 
+// Resolve which bag a physical ESP32 belongs to. Several bags can share a
+// hardwareId (onboarding defaults every bag to "ESP32-BAG-01", same as the
+// seeded demo bag), so prefer the authenticated user's bag, then the most
+// recently registered bag for that hardware — not the first (demo) match.
+function findBagForHardware(db, hardwareId, userId) {
+  const bags = db.bags || [];
+  if (hardwareId && userId) {
+    const own = bags.find(b => b.hardwareId === hardwareId && b.userId === userId);
+    if (own) return own;
+  }
+  if (hardwareId) {
+    for (let i = bags.length - 1; i >= 0; i--) {
+      if (bags[i].hardwareId === hardwareId) return bags[i];
+    }
+  }
+  return null;
+}
+
 // Hardware / ESP32 scan ingestion endpoint
 app.post('/api/hardware/scan', (req, res) => {
   const { hardwareId, tags = [], battery = 95 } = req.body;
   const db = getDb();
 
   // Match bag by hardware ID
-  let bag = db.bags.find(b => b.hardwareId === hardwareId);
+  const bag = findBagForHardware(db, hardwareId) || db.bags[db.bags.length - 1];
   if (!bag) {
-    bag = db.bags[0];
+    return res.status(404).json({ success: false, error: "No bag registered for this hardware. Complete onboarding first." });
   }
 
   const user = db.users.find(u => u.id === bag.userId) || db.users[0];
@@ -1532,15 +1550,7 @@ const handleBagEvent = (req, res) => {
   const db = getDb();
   let targetUserId = userId || (req.user ? (req.user.userId || req.user.id) : null);
 
-  let bag = null;
-  if (hardwareId) {
-    if (targetUserId) {
-      bag = db.bags.find(b => b.hardwareId === hardwareId && b.userId === targetUserId);
-    }
-    if (!bag) {
-      bag = db.bags.find(b => b.hardwareId === hardwareId);
-    }
-  }
+  const bag = findBagForHardware(db, hardwareId, targetUserId);
 
   if (!targetUserId) {
     targetUserId = bag ? bag.userId : (db.users[0] ? db.users[0].userId : "usr_demo_01");
