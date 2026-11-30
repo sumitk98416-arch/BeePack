@@ -9,3 +9,15 @@ node_modules/
 # production). Never commit real users' data or sessions.
 database/data/*.json
 database/data/*.tmp
+
+# Local PostgreSQL database files (PGlite). Never commit real users' data.
+database/data/pgdata/
+.neon
+
+# Neon connection strings (contain the database password)
+.env.local
+.env.*.local
+
+# Firebase server key (phone notifications): secret, never commit
+*firebase-adminsdk*.json
+firebase-service-account*.json

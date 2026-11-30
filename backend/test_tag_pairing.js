@@ -4,7 +4,10 @@
  * duplicate-tag protection and rfidPairedAt on item create/update.
  */
 
-process.env.PAIRING_WINDOW_MS = '1500'; // short window so expiry can be tested
+// Short window so expiry can be tested quickly; longer against a remote test
+// database, where each request takes a few hundred milliseconds
+const WINDOW_MS = process.env.BEEPACK_TEST_DATABASE_URL ? 15000 : 1500;
+process.env.PAIRING_WINDOW_MS = String(WINDOW_MS);
 require('./test_helpers'); // throwaway database; must load before ./server
 const http = require('http');
 const { app } = require('./server');
@@ -111,7 +114,7 @@ async function run() {
   assert((await request('GET', '/api/rfid/capture', null, token)).body.capture.status === 'idle', 'Cancelled window is idle');
 
   await request('POST', '/api/rfid/capture', {}, token);
-  await sleep(1700);
+  await sleep(WINDOW_MS + 200);
   assert((await request('GET', '/api/rfid/capture', null, token)).body.capture.status === 'expired', 'Window expires');
   r = await scan(['DDDD0001']);
   assert(!r.body.mode, 'Scan after expiry is a normal bag check');

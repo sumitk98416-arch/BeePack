@@ -9,9 +9,9 @@ An intelligent, IoT-enabled backpack system that uses **RFID sensing (ESP32 + MF
 ```
 BeePack/
 ├── frontend/         # Modern web UI, interactive bag dashboard, 3D/canvas simulator, BLE connector
-├── backend/          # Node.js/Express REST API, Google Auth session manager, packing check engine
+├── backend/          # Node.js/Express REST API, Google sign-in, packing check engine
 ├── esp32/            # ESP32 C++ firmware (Arduino/PlatformIO), MFRC522 SPI RFID reader & BLE server
-├── database/         # JSON database storage layer, seed dataset, and schema definitions
+├── database/         # PostgreSQL database layer, schema, seed data and JSON importer
 ├── package.json      # Root NPM script runner and dependencies
 └── README.md         # Project documentation & setup guide
 ```
@@ -21,7 +21,7 @@ BeePack/
 ## 🚀 Quick Start
 
 ### 1. Prerequisites
-- **Node.js**: v18.0.0 or higher
+- **Node.js**: v20.19 or higher
 - **Web Browser**: Chrome / Edge / Opera (for Web Bluetooth API support)
 - **Hardware (Optional for physical build)**: ESP32 development board + RC522 RFID module
 
@@ -42,6 +42,8 @@ npm start
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
 
+Nothing else to install: without `DATABASE_URL`, the server runs a local PostgreSQL database (PGlite) stored in `database/data/pgdata/`. Have data in the old `database/data/bag_database.json`? Stop the server and run `npm run db:import` once.
+
 ### 3. Run Automated Tests
 ```bash
 # Run every test suite (each uses its own throwaway database)
@@ -52,27 +54,87 @@ npm run test:v2
 npm run test:person2
 npm run test:pairing    # RFID tag pairing
 npm run test:security   # auth, data isolation, device keys
+npm run test:google     # Google sign-in token checks
+
+# Check that every JavaScript file is valid (BeePack has no compile step)
+npm run build
 ```
 
 ---
 
 ## 🔐 Security & Configuration
 
-- **Sign-in.** In development, sign-in is email-only (no password; any email works) so the demo is easy to run. **This is not secure.** With `NODE_ENV=production` it is switched off and returns *"Sign-in isn't available yet"* until real Google sign-in is set up. `ALLOW_DEMO_LOGIN=true` turns it back on explicitly; don't do that for real users.
+- **Sign-in.** With Google. The web app uses the Google button (Google Identity Services); the Android/iOS app uses native Google sign-in. Either way the app gets an ID token from Google and the server checks it (Google's signature, our client ID, expiry, verified email) before signing the user in. An existing account with the same email is linked. In development the sheet also offers email-only sign-in (no password) for testing; `NODE_ENV=production` turns that off. `ALLOW_DEMO_LOGIN=true` turns it back on; don't do that for real users.
 - **Your data only.** Every user-data API needs `Authorization: Bearer <token>`, and a user can only read or change their own items, bags, reminders, emails, activity and profile.
 - **ESP32 device keys.** Each bag has a secret device key and the ESP32 sends it as `X-Device-Key`. The key also tells the server which bag (and owner) a scan belongs to. Find it in the app under **Settings → Device & server → Bag devices**, then put it on the device (see [esp32/README.md](esp32/README.md)). **New key** replaces it; the old one stops working.
-- **Data.** Stored in `database/data/bag_database.json` (not in git). It is created on first start: demo data in development, empty in production. Writes are atomic, and a damaged file is never overwritten with demo data. Sessions are kept in `database/data/sessions.json` (only hashes of tokens), so restarting the server doesn't sign anyone out.
+- **Data.** A PostgreSQL database: hosted when `DATABASE_URL` is set, otherwise a local one in `database/data/pgdata/` (not in git). Each collection is a table, and each record is a row; emails, Google accounts and device keys are unique, and deleting a user deletes their data. A new database starts with demo data in development and empty in production. Sessions are stored in the database (only hashes of tokens).
 
 | Variable | Default | Purpose |
 |:---|:---|:---|
 | `PORT` | `3000` | Server port |
-| `NODE_ENV` | — | `production` disables demo sign-in and starts with an empty database |
+| `NODE_ENV` | — | `production` turns off email sign-in and starts a new database empty |
+| `DATABASE_URL` | from `.env.local` | PostgreSQL connection string (Neon pooled). Not set: local database in `database/data/pgdata/` |
+| `DATABASE_URL_UNPOOLED` | from `.env.local` | Direct connection, used to create tables |
+| `GOOGLE_CLIENT_ID` | — | Google OAuth **Web** client ID. Turns on Google sign-in (web and Android) |
+| `GOOGLE_IOS_CLIENT_ID` | — | Google OAuth **iOS** client ID (iPhone app) |
 | `ALLOW_DEMO_LOGIN` | — | `true` re-enables email-only sign-in in production (not recommended) |
 | `ALLOW_DB_RESET` | — | `true` enables `POST /api/reset-db` (wipes all data; tests only) |
-| `BEEPACK_DB_FILE` | `database/data/bag_database.json` | Database file location |
-| `BEEPACK_SESSIONS_FILE` | next to the database | Sessions file location |
+| `BEEPACK_PGLITE_DIR` | `database/data/pgdata` | Where the local database is stored |
+| `REMINDER_RECHECK_MS` | 6 hours | Longest the reminder check sleeps without looking at the database |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | — | Real email delivery (otherwise emails are only recorded). Port 465 (SSL) or 587 (STARTTLS); the password is never sent without encryption |
 | `APP_URL` | `http://localhost:3000` | Address of the BeePack web app, used for links in emails |
+| `FIREBASE_SERVICE_ACCOUNT_FILE` | — | Path to the Firebase service account key (.json). Turns on phone notifications. Or `FIREBASE_SERVICE_ACCOUNT` with the file's contents |
+
+### Seeing the data
+
+- `npm run db:view` lists every table and how many records it has, in the database the server uses (Neon when `.env.local` is set, otherwise the local one). `npm run db:view -- items` shows one table, `--user <id>` one user's records, `--json` full records.
+- Local database only: in development the server also opens it on `localhost:5433` (this computer only) for database apps such as TablePlus, DBeaver, pgAdmin or a VS Code PostgreSQL extension: user `postgres`, password `postgres`, database `postgres`, SSL off. `BEEPACK_DB_VIEWER_PORT=0` turns this off.
+- Neon: open your project at [console.neon.tech](https://console.neon.tech) → **Tables** to browse and edit, or **SQL Editor** to run queries. Each record is in the `data` column.
+
+### The hosted database (Neon)
+
+BeePack's data lives in a [Neon](https://neon.com) Postgres project (linked in `.neon`, settings in `neon.ts`).
+
+1. Install the Neon CLI and sign in: `npm i -g neon`, then `neon login`.
+2. `neon env pull` writes the connection strings to `.env.local` (`DATABASE_URL` pooled, `DATABASE_URL_UNPOOLED` direct). This file holds the database password: it is gitignored, never commit or share it.
+3. `npm start` reads `.env.local` and uses Neon. Tables are created on first start over the direct connection; normal traffic uses the pooled one.
+4. Moving data in: `npm run db:copy-local-to-hosted` copies the local database (`database/data/pgdata`) into Neon, `npm run db:import` copies an old `bag_database.json`. Both skip records that already exist (add `--overwrite` to replace them).
+
+Where it runs matters: every request makes one or two round trips to the database, so host the server in the same region as the Neon project. The server lets Neon sleep when nobody is using BeePack: the reminder check only wakes the database when a reminder is due (and every 6 hours), and `GET /api/health` doesn't touch the database (`/api/health?deep=1` does).
+
+To run without Neon (offline), remove or rename `.env.local`: the server falls back to the local database.
+
+Tests never use `.env.local`. To run them against a hosted database, give them a throwaway one (e.g. a temporary Neon branch): `BEEPACK_TEST_DATABASE_URL=… npm test`. They wipe it, and refuse to run against the database in `.env.local`.
+
+### Alerts: guard mode, missing items and phone notifications
+
+- **Missing items:** when the bag closes, the ESP32 scans it. On a bag day (your schedule), any missing item sends an alert.
+- **Guard mode:** switch it on in the app (dashboard → *Your bag*) or on the bag (`g` over USB serial). Opening the bag while it's on sends a **security alert** and the bag's LED flashes rapidly. The dashboard shows whether the bag is open or closed.
+- **Where alerts go:** your phone (BeePack app) and your email. Choose which alerts you get in **Settings → Notifications**.
+
+### Setting up phone notifications (Firebase)
+
+Phone notifications use Firebase Cloud Messaging (free). Use the same Google Cloud project as Google sign-in if you like.
+
+1. In the [Firebase console](https://console.firebase.google.com/), add a project (or add Firebase to your existing Google Cloud project).
+2. **Add app → Android**, package name `com.beepack.rememberingbag`. Download `google-services.json` and put it in `android/app/`.
+3. **Project settings → Service accounts → Generate new private key.** Save the file outside git (e.g. `firebase-service-account.json` in the project root, which is gitignored) and add `FIREBASE_SERVICE_ACCOUNT_FILE=firebase-service-account.json` to `.env`. This key is secret: anyone with it can send notifications to your users.
+4. In `frontend/js/config.js` set `pushNotifications: true`, then `npx cap sync` and build the app in Android Studio.
+5. Open the app, sign in and allow notifications. **Settings → Notifications → Send a test notification** should reach the phone.
+
+iPhone: also needs an Apple Developer account (APNs key uploaded to Firebase, `GoogleService-Info.plist`, and the Push Notifications capability in Xcode).
+
+### Setting up Google sign-in
+
+In [Google Cloud Console](https://console.cloud.google.com/) (one project for everything):
+
+1. **Google Auth Platform → Branding:** app name *BeePack*, support email. **Audience:** *External*. While it's in *Testing*, add the Google accounts that may sign in as test users (or publish the app).
+2. **Clients → Create client → Web application.** Under *Authorized JavaScript origins* add every address the website is opened from, e.g. `http://localhost:3000`, `http://localhost` and your hosted URL. Its client ID is `GOOGLE_CLIENT_ID`.
+3. **Android app:** create a client of type **Android** with package name `com.beepack.rememberingbag` and the SHA-1 of the key that signs the app (`cd android && ./gradlew signingReport` for debug builds; add the release / Play signing SHA-1 later). Nothing to copy into the app: Android uses the Web client ID.
+4. **iPhone app:** create a client of type **iOS** with bundle ID `com.beepack.rememberingbag`. Its client ID is `GOOGLE_IOS_CLIENT_ID`. In Xcode add a URL type whose scheme is the *iOS URL scheme* shown for that client (`com.googleusercontent.apps.…`).
+5. Restart the server with the variables set. The sign-in sheet shows the Google button; `GET /api/auth/config` shows what the app sees.
+
+The phone app needs a server to sign in with Google: set its address in **Settings → Device & server**, or build it in by setting `serverUrl` in `frontend/js/config.js` and running `npx cap sync`. Without a server, the app runs in on-device demo mode with a local profile.
 
 ---
 
@@ -108,12 +170,13 @@ Contains the modern, glassmorphic single-page web application with interactive c
 ### ⚙️ 2. `backend/`
 Contains the Express.js server providing REST APIs and business logic:
 - **`server.js`**:
-  - Google OAuth / Mock Auth session provider
+  - Google sign-in (`google_auth.js` checks the ID token) and database-backed sessions
   - Onboarding lifecycle and schedule management
   - Daily bag check engine (compares scanned RFID UIDs against schedule items)
   - Missing item notification dispatcher
   - Web Bluetooth & hardware sync endpoints
 - **`test_api.js`**: Core API endpoint integration test suite.
+- **`test_google_auth.js`**: Google sign-in: valid, forged, expired and wrong-app tokens, account linking, production mode.
 - **`test_v2_flow.js`**: Full multi-user isolation and daily bag check automated test suite.
 
 ### ⚡ 3. `esp32/`
@@ -125,15 +188,12 @@ Contains embedded firmware and hardware wiring documentation:
 - **`WIRING.md`**: Pinout connection table between ESP32 and MFRC522 RFID reader.
 
 ### 💾 4. `database/`
-Persistent data storage layer:
-- **`db.js`**: File-based database helper with automatic seed generation and JSON persistence.
-- **`data/bag_database.json`**: Primary JSON store for:
-  - `users`: User profiles, account types (Student / Employee / Freelancer / Traveler).
-  - `schedules`: Active days (e.g. Mon–Fri) and departure times.
-  - `bags`: Registered backpacks and hardware IDs.
-  - `items`: Expected tracked items linked to RFID tag UIDs.
-  - `scanHistory`: Historical scan records with timestamp and completeness logs.
-  - `notificationSettings` & `notifications`: Alert history and dispatch logs.
+PostgreSQL data layer:
+- **`index.js`**: Tables, the `store` used by the server (`store.items.find({ userId })`, `insert`, `save`, `update`, `remove`), transactions, and first-start seeding.
+- **`client.js`**: Connects to `DATABASE_URL`, or runs the local PGlite database.
+- **`seed.js`**: Demo data for development.
+- **`import_json.js`**: `npm run db:import` copies the old `bag_database.json` (and its sessions) into the database.
+- Tables: `users`, `schedules`, `bags`, `items`, `reminders`, `scans`, `activities`, `notifications`, `notification_settings`, `sent_emails`, `lists`, `sessions`.
 
 ---
 

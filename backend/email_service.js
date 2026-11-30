@@ -7,7 +7,7 @@
 
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
-const { getDb, saveDb } = require('../database/db');
+const { store } = require('../database');
 
 // Read SMTP Configuration from environment
 const SMTP_CONFIG = {
@@ -123,10 +123,7 @@ async function sendEmail({ to, subject, html, text, type = "GENERAL", userId = n
 
   // Persist into database sentEmails collection
   try {
-    const db = getDb();
-    if (!db.sentEmails) db.sentEmails = [];
-    db.sentEmails.unshift(emailRecord);
-    saveDb(db);
+    await store.sentEmails.insert(emailRecord);
   } catch (dbErr) {
     console.error("Failed to save email to db:", dbErr);
   }
@@ -356,10 +353,85 @@ async function sendReminderEmail({ userId, to, userName, itemName, reminderMessa
   });
 }
 
+/**
+ * 4. Missing Items Email (the bag's scan found items missing on a bag day)
+ */
+async function sendMissingItemsEmail({ userId, to, userName, bagName, missingItems = [], timestamp, timeZone }) {
+  const timeFormatted = formatTime(timestamp, timeZone);
+  const names = missingItems.map((n) => String(n));
+  const listHtml = names.map((n) => `
+      <div class="info-row">
+        <span class="info-label">Missing:</span>
+        <span class="info-value" style="color: #F87171;">${esc(n)}</span>
+      </div>`).join('');
+
+  const contentHtml = `
+    <h1 class="headline">🎒 ${names.length === 1 ? '1 item is' : `${names.length} items are`} not in your bag</h1>
+    <p class="description">
+      Hello ${esc(userName || 'there')},<br>
+      Your bag <strong>${esc(bagName || 'My Bag')}</strong> was checked at <strong>${timeFormatted}</strong> and these items weren't found inside.
+    </p>
+    <div class="info-card">${listHtml}</div>
+    <a href="${APP_URL}/#dashboard" class="btn-action">Open BeePack →</a>
+  `;
+
+  return sendEmail({
+    userId,
+    to,
+    type: "MISSING_ITEM",
+    subject: oneLine(`BeePack: ${names.length === 1 ? names[0] : `${names.length} items`} missing from ${bagName || 'your bag'}`),
+    text: `Missing from ${bagName || 'your bag'}: ${names.join(', ')}.`,
+    html: buildEmailShell({
+      title: "Missing Items",
+      badgeText: "Missing items",
+      badgeColor: "red",
+      preheader: `Missing: ${names.join(', ')}`,
+      contentHtml
+    }),
+    metadata: { bagName, missingItems: names, timestamp }
+  });
+}
+
+/**
+ * 5. Security Alert Email (bag opened while guard mode was on)
+ */
+async function sendSecurityAlertEmail({ userId, to, userName, bagName, timestamp, timeZone }) {
+  const timeFormatted = formatTime(timestamp, timeZone);
+  const dateFormatted = formatDate(timestamp, timeZone);
+
+  const contentHtml = `
+    <h1 class="headline">🚨 Your bag was opened while guard mode was on</h1>
+    <p class="description">
+      Hello ${esc(userName || 'there')},<br>
+      <strong>${esc(bagName || 'Your bag')}</strong> was opened at <strong>${timeFormatted}</strong> on ${dateFormatted} while guard mode was on.
+      If this wasn't you, check your bag now.
+    </p>
+    <a href="${APP_URL}/#dashboard" class="btn-action">Open BeePack →</a>
+  `;
+
+  return sendEmail({
+    userId,
+    to,
+    type: "SECURITY_ALERT",
+    subject: oneLine(`🚨 Security alert: ${bagName || 'your bag'} was opened (${timeFormatted})`),
+    text: `Security alert: ${bagName || 'your bag'} was opened at ${timeFormatted} while guard mode was on.`,
+    html: buildEmailShell({
+      title: "Security Alert",
+      badgeText: "Security alert",
+      badgeColor: "red",
+      preheader: `${bagName || 'Your bag'} was opened at ${timeFormatted} while guard mode was on.`,
+      contentHtml
+    }),
+    metadata: { bagName, timestamp }
+  });
+}
+
 module.exports = {
   sendEmail,
   sendBagOpenedEmail,
   sendBagClosedEmail,
   sendReminderEmail,
+  sendMissingItemsEmail,
+  sendSecurityAlertEmail,
   SMTP_CONFIG
 };

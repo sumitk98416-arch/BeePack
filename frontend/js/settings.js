@@ -29,11 +29,18 @@ const WEEK_DAYS = [
   { code: 'sun', short: 'S', label: 'Sunday' }
 ];
 
+// How alerts reach you
+const NOTIFICATION_CHANNELS = [
+  { key: 'pushEnabled', title: 'Phone notifications', desc: 'Alerts on your phone from the BeePack app, even when it\'s closed.' },
+  { key: 'emailEnabled', title: 'Email alerts', desc: 'Send BeePack alerts to your email.' }
+];
+
+// What to be alerted about
 const NOTIFICATION_OPTIONS = [
-  { key: 'emailEnabled', title: 'Email alerts', desc: 'Send BeePack alerts to your email. Turn off to pause all emails.' },
-  { key: 'notifyOnMissing', title: 'Missing items', desc: 'Email me when a bag check on a bag day finds something missing.' },
-  { key: 'notifyOnBagEvents', title: 'Bag opened or closed', desc: 'Email me when my bag is unzipped or zipped up.' },
-  { key: 'notifyOnReminders', title: 'Reminders', desc: 'Email me when a packing reminder is due.' }
+  { key: 'notifyOnMissing', title: 'Missing items', desc: 'When your bag is checked on a bag day and something is missing.' },
+  { key: 'notifyOnSecurityAlert', title: 'Security alerts', desc: 'When your bag is opened while guard mode is on.' },
+  { key: 'notifyOnBagEvents', title: 'Bag opened or closed', desc: 'Every time your bag is unzipped or zipped up.' },
+  { key: 'notifyOnReminders', title: 'Reminders', desc: 'When a packing reminder is due.' }
 ];
 
 class SettingsManager {
@@ -242,24 +249,27 @@ class SettingsManager {
     const e = SettingsManager.esc;
     const user = window.authManager.user || {};
     const st = this.notificationSettings || {};
-    const masterOn = st.emailEnabled !== false;
+    const anyChannel = st.pushEnabled !== false || st.emailEnabled !== false;
+    const phone = window.pushManager ? window.pushManager.statusText() : null;
+    const row = (o, disabled) => `
+      <label class="st-toggle-row ${disabled ? 'is-disabled' : ''}">
+        <div><strong>${o.title}</strong><span>${o.desc}</span></div>
+        <span class="switch">
+          <input type="checkbox" data-notif-key="${o.key}" ${st[o.key] !== false ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+          <span class="slider"></span>
+        </span>
+      </label>`;
     return `
       <section class="db-card st-card">
-        <div class="st-card-head"><h2>Notifications</h2><p>Alerts are emailed to <strong>${e(user.email)}</strong>. Changes save automatically.</p></div>
-        <div class="st-toggles">
-          ${NOTIFICATION_OPTIONS.map(o => {
-            const on = st[o.key] !== false;
-            const disabled = o.key !== 'emailEnabled' && !masterOn;
-            return `
-              <label class="st-toggle-row ${disabled ? 'is-disabled' : ''}">
-                <div><strong>${o.title}</strong><span>${o.desc}</span></div>
-                <span class="switch">
-                  <input type="checkbox" data-notif-key="${o.key}" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
-                  <span class="slider"></span>
-                </span>
-              </label>`;
-          }).join('')}
-        </div>
+        <div class="st-card-head"><h2>Notifications</h2><p>Emails go to <strong>${e(user.email)}</strong>. Changes save automatically.</p></div>
+        <div class="st-toggles">${NOTIFICATION_CHANNELS.map(o => row(o, false)).join('')}</div>
+        ${phone ? `
+          <div class="st-push-status">
+            <span>${e(phone)}</span>
+            ${window.pushManager.canTest() ? `<button type="button" class="db-link" id="btnTestPush">Send a test notification</button>` : ''}
+          </div>` : ''}
+        <h3 class="st-subhead">Alert me about</h3>
+        <div class="st-toggles">${NOTIFICATION_OPTIONS.map(o => row(o, !anyChannel)).join('')}</div>
       </section>`;
   }
 
@@ -492,13 +502,23 @@ class SettingsManager {
         if (data.success) {
           this.notificationSettings = data.settings || { ...(this.notificationSettings || {}), [key]: input.checked };
           this.toast('Saved');
-          if (key === 'emailEnabled') this.render();
+          if (key === 'emailEnabled' || key === 'pushEnabled') this.render();
         } else {
           input.checked = !input.checked;
           this.toast(data.error || "Couldn't save that change.", 'error');
         }
       });
     });
+
+    const testPush = document.getElementById('btnTestPush');
+    if (testPush) {
+      testPush.addEventListener('click', async () => {
+        testPush.disabled = true;
+        const data = await this.api('/api/push/test', { method: 'POST' }).catch(() => ({}));
+        this.toast(data.success ? 'Test notification sent. Check your phone.' : (data.error || "Couldn't send a test notification."), data.success ? 'ok' : 'error');
+        testPush.disabled = false;
+      });
+    }
 
     // Device keys
     c.querySelectorAll('[data-key-show]').forEach(btn => {

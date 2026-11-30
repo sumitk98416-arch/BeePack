@@ -28,6 +28,15 @@
       "style": "DARK",
       "backgroundColor": "#000000",
       "overlaysWebView": true
+    },
+    "SocialLogin": {
+      "providers": {
+        "google": true,
+        "facebook": false,
+        "apple": false,
+        "twitter": false
+      },
+      "logLevel": 1
     }
   }
 }

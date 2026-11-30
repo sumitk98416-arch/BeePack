@@ -1,7 +1,7 @@
 /**
  * BeePack Person 2 Backend Test Suite
  * Validates:
- * 1. POST /auth/verify (Firebase token verification, User fetch/create)
+ * 1. POST /auth/verify (sign-in, User fetch/create)
  * 2. GET & PUT /users/:id/profile (User profile, use case, schedule)
  * 3. GET /items, POST /items, PUT /items/:id, DELETE /items/:id (CRUD regular/temporary items)
  * 4. POST /rfid/register (Link scanned UID to an item)
@@ -76,24 +76,23 @@ async function runTests() {
     const resetRes = await request('POST', '/api/reset-db');
     assert(resetRes.status === 200, "Database reset to initial seed data");
 
-    // 1. Test POST /auth/verify (Firebase Token Verification & User Creation)
-    console.log('\n--- 1. Testing /auth/verify (Firebase Auth & Profile Creation) ---');
-    const mockFirebasePayload = Buffer.from(JSON.stringify({
-      user_id: "goog_firebase_9921",
+    // 1. Test POST /auth/verify (sign-in & profile creation)
+    console.log('\n--- 1. Testing /auth/verify (sign-in & profile creation) ---');
+    // A made-up, unsigned token must never sign anyone in
+    const fakePayload = Buffer.from(JSON.stringify({ sub: "123", email: "maya.lin@university.edu", email_verified: true })).toString('base64');
+    const fakeRes = await request('POST', '/auth/verify', { idToken: `header.${fakePayload}.signature` });
+    assert(fakeRes.status >= 400 && !fakeRes.body.token, "A fake (unsigned) token is rejected");
+
+    // Development email sign-in (Google tokens are covered by test_google_auth.js)
+    const authRes = await request('POST', '/auth/verify', {
       email: "maya.lin@university.edu",
       name: "Maya Lin",
-      picture: "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150"
-    })).toString('base64');
-    const mockFirebaseToken = `header.${mockFirebasePayload}.signature`;
-
-    const authRes = await request('POST', '/auth/verify', {
-      idToken: mockFirebaseToken,
       useCase: "student"
     });
 
     assert(authRes.status === 200, "POST /auth/verify returns HTTP 200");
     assert(authRes.body.token, "Session token returned");
-    assert(authRes.body.user.email === "maya.lin@university.edu", "Verified email matches Firebase token");
+    assert(authRes.body.user.email === "maya.lin@university.edu", "Email matches the sign-in");
     assert(authRes.body.user.useCase === "student", "User useCase set to 'student'");
 
     const authToken = authRes.body.token;
@@ -265,7 +264,7 @@ async function runTests() {
     assert(listRemRes.body.reminders.some(r => r.reminderId === reminderId), "Reminder present in user list");
 
     // Manually trigger scheduler tick to verify due reminder firing
-    const fired = checkPendingReminders();
+    const fired = await checkPendingReminders();
     assert(fired.length >= 1, "Reminder scheduler identified due reminder and fired it");
     assert(fired.some(r => r.reminderId === reminderId && r.status === "FIRED"), "Reminder status flipped to FIRED");
 

@@ -1,8 +1,15 @@
 /**
- * BeePack v2 — Google Authentication & Session Manager
- * Provides genuine Google Account Sign-In and account switching
- * without triggering Google OAuth 401 invalid_client errors.
+ * BeePack — Sign-in & session manager
+ *
+ * Sign-in is with Google:
+ * - Web: the Google Identity Services button returns an ID token.
+ * - Android/iOS app: native Google sign-in (@capgo/capacitor-social-login).
+ * The server checks the token with Google and returns a BeePack session.
+ * In development the server also offers email sign-in (GET /api/auth/config
+ * says which options to show).
  */
+
+const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 class AuthManager {
   // Escape text before putting it into HTML (names and emails are user input)
@@ -12,11 +19,27 @@ class AuthManager {
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  static isNativeApp() {
+    try {
+      return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    } catch (e) {
+      return false;
+    }
+  }
+
+  static timeZone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return undefined; }
+  }
+
   constructor() {
     this.token = localStorage.getItem('rb_session_token') || null;
     this.user = null;
     this.listeners = [];
     this.recentAccounts = this.loadRecentAccounts();
+    this.authConfig = null;     // { google: { webClientId, iosClientId } | null, emailSignIn }
+    this.gisReady = null;       // promise: Google Identity Services loaded + initialized
+    this.nativeGoogleReady = null;
+    this.busy = false;
   }
 
   loadRecentAccounts() {
@@ -26,9 +49,6 @@ class AuthManager {
         return JSON.parse(stored);
       }
     } catch (e) {}
-
-    // Fresh install: no remembered accounts. (Previously shipped a developer's
-    // real Gmail here, offering 1-click sign-in as them on every device.)
     return [];
   }
 
@@ -45,7 +65,7 @@ class AuthManager {
   async init() {
     this.setupAuthModal();
     this.bindGlobalAuthButtons();
-    this.initGoogleIdentityServicesIfConfigured();
+    this.loadAuthConfig(); // ready by the time someone taps "Sign in"
 
     if (this.token) {
       try {
@@ -92,123 +112,173 @@ class AuthManager {
     this.listeners.forEach(cb => cb(this.user));
   }
 
-  initGoogleIdentityServicesIfConfigured() {
-    // Only initialize Google GIS if a real, valid client ID is provided
-    // Never use placeholder or dummy IDs that cause Google 401 invalid_client
-    const configuredClientId = window.GOOGLE_CLIENT_ID || localStorage.getItem('rb_google_client_id');
-    if (!configuredClientId || configuredClientId.includes('sample') || !configuredClientId.includes('.apps.googleusercontent.com')) {
-      return;
-    }
-
-    if (window.google && window.google.accounts && window.google.accounts.id) {
-      try {
-        window.google.accounts.id.initialize({
-          client_id: configuredClientId,
-          callback: (response) => {
-            if (response && response.credential) {
-              this.handleGoogleCredential(response.credential);
-            }
-          },
-          auto_select: false
-        });
-
-        const btnContainer = document.getElementById('gIdSignInDiv');
-        if (btnContainer && !btnContainer.hasChildNodes()) {
-          window.google.accounts.id.renderButton(btnContainer, {
-            theme: 'filled_black',
-            size: 'large',
-            shape: 'rectangular',
-            text: 'signin_with',
-            width: 360
-          });
-        }
-      } catch (e) {
-        console.warn("GIS initialization note:", e.message);
-      }
-    }
-  }
-
-  async handleGoogleCredential(credential) {
-    try {
-      let email = "";
-      let name = "";
-      let picture = "";
-      let sub = "";
-
-      const parts = credential.split('.');
-      if (parts.length >= 2) {
+  // Which sign-in options this server offers
+  async loadAuthConfig() {
+    if (this.authConfig) return this.authConfig;
+    if (!this.authConfigLoading) {
+      this.authConfigLoading = (async () => {
         try {
-          const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-          email = payload.email;
-          name = payload.name;
-          picture = payload.picture;
-          sub = payload.sub;
-        } catch (e) {}
-      }
+          const res = await fetch('/api/auth/config');
+          const data = await res.json();
+          if (res.ok && data && data.success) {
+            this.authConfig = {
+              google: data.google && data.google.webClientId ? data.google : null,
+              emailSignIn: data.emailSignIn !== false
+            };
+          }
+        } catch (e) { /* server unreachable: try again next time */ }
+        this.authConfigLoading = null;
+        return this.authConfig;
+      })();
+    }
+    return this.authConfigLoading;
+  }
 
-      await this.loginWithGoogle({
-        credential,
-        email,
-        name,
-        profileImage: picture,
-        googleId: sub
-      });
+  // ---------------------------------------------------------------------------
+  // Google sign-in
+  // ---------------------------------------------------------------------------
+
+  // Web: load Google Identity Services once and initialize it with our client ID
+  loadGoogleIdentityServices(clientId) {
+    if (this.gisReady) return this.gisReady;
+    this.gisReady = new Promise((resolve, reject) => {
+      const done = () => {
+        try {
+          window.google.accounts.id.initialize({
+            client_id: clientId,
+            callback: (response) => {
+              if (response && response.credential) this.signIn({ idToken: response.credential });
+            },
+            auto_select: false,
+            cancel_on_tap_outside: true,
+            ux_mode: 'popup',
+            itp_support: true
+          });
+          resolve(window.google.accounts.id);
+        } catch (e) {
+          reject(e);
+        }
+      };
+      if (window.google && window.google.accounts && window.google.accounts.id) return done();
+      const script = document.createElement('script');
+      script.src = GIS_SCRIPT_URL;
+      script.async = true;
+      script.onload = done;
+      script.onerror = () => reject(new Error("Couldn't load Google sign-in. Check your internet connection."));
+      document.head.appendChild(script);
+    });
+    this.gisReady.catch(() => { this.gisReady = null; });
+    return this.gisReady;
+  }
+
+  async renderGoogleButton(slot) {
+    const google = this.authConfig && this.authConfig.google;
+    if (!slot || !google) return;
+    try {
+      const gis = await this.loadGoogleIdentityServices(google.webClientId);
+      if (!slot.isConnected) return;
+      slot.innerHTML = '';
+      const width = Math.max(220, Math.min(400, Math.floor(slot.getBoundingClientRect().width) || 320));
+      gis.renderButton(slot, { type: 'standard', theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', logo_alignment: 'left', width });
     } catch (err) {
-      console.error("Error processing Google credential:", err);
+      this.showAuthError(err.message);
     }
   }
 
-  async loginWithGoogle(profileData = null) {
-    if (!profileData || !profileData.email) {
-      this.openAuthModal();
+  socialLoginPlugin() {
+    const cap = window.Capacitor;
+    if (!cap) return null;
+    if (cap.Plugins && cap.Plugins.SocialLogin) return cap.Plugins.SocialLogin;
+    if (typeof cap.registerPlugin === 'function' && cap.isPluginAvailable && cap.isPluginAvailable('SocialLogin')) {
+      return cap.registerPlugin('SocialLogin');
+    }
+    return null;
+  }
+
+  // Android / iOS app: native Google sign-in
+  async signInWithGoogleNative() {
+    const google = this.authConfig && this.authConfig.google;
+    const plugin = this.socialLoginPlugin();
+    if (!google) return;
+    if (!plugin) {
+      this.showAuthError("Google sign-in isn't included in this build of the app.");
       return;
     }
 
-    const email = profileData.email.trim().toLowerCase();
-    const displayName = profileData.name && profileData.name.trim() 
-      ? profileData.name.trim() 
-      : email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-
-    const avatarUrl = profileData.profileImage || 
-      `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=00E5FF&color=000&bold=true`;
-
-    const payload = {
-      googleId: profileData.googleId || ("goog_" + Date.now()),
-      email,
-      name: displayName,
-      profileImage: avatarUrl,
-      credential: profileData.credential || null,
-      // so the server knows which day it is for this user ("bag days")
-      timeZone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return undefined; } })()
-    };
-
+    this.setBusy(true, 'Opening Google…');
     try {
-      const submitBtn = document.getElementById('btnGoogleAuthAction');
-      const submitText = document.getElementById('btnGoogleAuthText');
-      if (submitBtn) submitBtn.disabled = true;
-      if (submitText) submitText.innerText = "Signing in...";
+      if (!this.nativeGoogleReady) {
+        this.nativeGoogleReady = plugin.initialize({
+          google: {
+            webClientId: google.webClientId,
+            iOSClientId: google.iosClientId || undefined,
+            iOSServerClientId: google.webClientId,
+            mode: 'online'
+          }
+        });
+        this.nativeGoogleReady.catch(() => { this.nativeGoogleReady = null; });
+      }
+      await this.nativeGoogleReady;
 
-      const res = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      const getToken = async () => {
+        const res = await plugin.login({ provider: 'google', options: {} });
+        return res && res.result && res.result.idToken;
+      };
 
-      const data = await res.json();
-      if (!data.success) {
-        throw new Error(data.error || "Authentication failed");
+      let idToken = await getToken();
+      if (!idToken) throw new Error("Google didn't return a sign-in token. Please try again.");
+      let outcome = await this.signIn({ idToken }, { showErrors: false });
+      if (outcome.status === 401) {
+        // A remembered Google sign-in can hand back an expired token: sign in fresh once
+        await plugin.logout({ provider: 'google' }).catch(() => {});
+        idToken = await getToken();
+        outcome = idToken ? await this.signIn({ idToken }, { showErrors: false }) : outcome;
+      }
+      if (!outcome.ok) this.showAuthError(outcome.error);
+    } catch (err) {
+      const message = (err && err.message) || String(err);
+      if (!/cancel/i.test(message)) {
+        console.error('Native Google sign-in failed:', err);
+        this.showAuthError("Google sign-in didn't work. Please try again.");
+      }
+    } finally {
+      this.setBusy(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sign-in request (Google ID token, or email in development)
+  // ---------------------------------------------------------------------------
+
+  async signIn(payload, { showErrors = true, recent = null } = {}) {
+    if (this.busy && showErrors) return { ok: false };
+    this.setBusy(true, 'Signing in…');
+    try {
+      let res;
+      let data = {};
+      try {
+        res = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...payload, timeZone: AuthManager.timeZone() })
+        });
+        data = await res.json().catch(() => ({}));
+      } catch (e) {
+        res = { status: 0, ok: false };
+      }
+
+      if (!res.ok || !data.success || !data.token) {
+        const error = res.status === 0
+          ? "Can't reach the BeePack server. Check your connection and try again."
+          : (data.error || 'Sign-in failed. Please try again.');
+        if (showErrors) this.showAuthError(error);
+        return { ok: false, status: res.status, error };
       }
 
       this.token = data.token;
       this.user = data.user;
       localStorage.setItem('rb_session_token', this.token);
-
-      // Save to recent accounts list
-      this.saveRecentAccount({
-        email: this.user.email,
-        name: this.user.name,
-        avatar: this.user.profileImage || avatarUrl
-      });
+      if (recent) this.saveRecentAccount({ email: this.user.email, name: this.user.name, avatar: this.user.profileImage });
 
       this.closeAuthModal();
       this.updateNavAuthState();
@@ -218,32 +288,67 @@ class AuthManager {
         if (window.onboardingManager) {
           window.onboardingManager.open(data.user.onboardingStep || 2);
         }
-      } else {
-        if (window.appViewManager) {
-          window.appViewManager.switchView('dashboard');
-        }
+      } else if (window.appViewManager) {
+        window.appViewManager.switchView('dashboard');
       }
-
-      return data;
-    } catch (err) {
-      console.error("Google Auth error:", err);
-      alert("Sign in failed: " + err.message);
+      return { ok: true, status: res.status, data };
     } finally {
-      const submitBtn = document.getElementById('btnGoogleAuthAction');
-      const submitText = document.getElementById('btnGoogleAuthText');
-      if (submitBtn) submitBtn.disabled = false;
-      if (submitText) submitText.innerText = "Continue";
+      this.setBusy(false);
+    }
+  }
+
+  // Email sign-in (only offered by the server in development)
+  loginWithEmail({ email, name }) {
+    return this.signIn({ email: email.trim().toLowerCase(), name: (name || '').trim() }, { recent: true });
+  }
+
+  setBusy(busy, label) {
+    this.busy = busy;
+    const modal = document.getElementById('authModalOverlay');
+    if (!modal) return;
+    modal.classList.toggle('is-busy', busy);
+    const submitBtn = modal.querySelector('#btnGoogleAuthAction');
+    const submitText = modal.querySelector('#btnGoogleAuthText');
+    const nativeBtn = modal.querySelector('#btnGoogleNative');
+    if (submitBtn) submitBtn.disabled = busy;
+    if (submitText) submitText.textContent = busy ? (label || 'Signing in…') : 'Continue';
+    if (nativeBtn) nativeBtn.disabled = busy;
+    const status = modal.querySelector('#authStatus');
+    if (status) status.textContent = busy ? (label || '') : '';
+    if (busy) this.showAuthError('');
+  }
+
+  showAuthError(message) {
+    const el = document.getElementById('authFormError');
+    if (el) {
+      el.textContent = message || '';
+      el.hidden = !message;
+    } else if (message) {
+      alert(message);
     }
   }
 
   logout() {
     if (window.onboardingManager && window.onboardingManager.reset) window.onboardingManager.reset();
     if (this.token) {
-      fetch('/api/auth/logout', {
+      const sessionToken = this.token;
+      // Stop this phone's notifications first, while the session still works
+      const stopPush = window.pushManager ? window.pushManager.beforeSignOut(sessionToken) : Promise.resolve();
+      Promise.resolve(stopPush).catch(() => {}).then(() => fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${this.token}` }
-      }).catch(() => {});
+        headers: { 'Authorization': `Bearer ${sessionToken}` }
+      })).catch(() => {});
     }
+
+    // Also forget the Google account choice, so "Switch account" really switches
+    try {
+      if (AuthManager.isNativeApp()) {
+        const plugin = this.socialLoginPlugin();
+        if (plugin && this.nativeGoogleReady) plugin.logout({ provider: 'google' }).catch(() => {});
+      } else if (window.google && window.google.accounts && window.google.accounts.id) {
+        window.google.accounts.id.disableAutoSelect();
+      }
+    } catch (e) { /* ignore */ }
 
     this.token = null;
     this.user = null;
@@ -409,6 +514,7 @@ class AuthManager {
     }
   }
 
+
   setupAuthModal() {
     let modal = document.getElementById('authModalOverlay');
     if (modal) return;
@@ -416,7 +522,7 @@ class AuthManager {
     modal = document.createElement('div');
     modal.id = 'authModalOverlay';
     modal.className = 'auth-modal-overlay';
-    
+
     this.renderModalContent(modal);
     document.body.appendChild(modal);
 
@@ -425,31 +531,80 @@ class AuthManager {
     });
   }
 
+  // The sign-in sheet: Google, plus email sign-in when the server allows it
+  // (development). While the options are loading, a short placeholder shows.
   renderModalContent(modal) {
-    const recentAccountsHtml = (this.recentAccounts && this.recentAccounts.length > 0)
-      ? `
-        <div class="google-account-list">
-          <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.3rem; text-align: left;">
-            Recent accounts
+    const esc = AuthManager.esc;
+    const config = this.authConfig;
+    const google = config && config.google;
+    const emailSignIn = !!(config && config.emailSignIn);
+    const native = AuthManager.isNativeApp();
+
+    const googleHtml = google ? `
+      <div class="auth-google">
+        ${native ? `
+          <button type="button" class="btn-google-native" id="btnGoogleNative">
+            <svg class="google-g" width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+            <span>Continue with Google</span>
+          </button>` : `
+          <div class="gis-button-slot" id="gIdSignInDiv" aria-label="Sign in with Google"></div>`}
+      </div>` : '';
+
+    const recentHtml = emailSignIn && this.recentAccounts && this.recentAccounts.length > 0 ? `
+      <div class="google-account-list">
+        <div class="auth-section-label">Recent accounts</div>
+        ${this.recentAccounts.map(acc => `
+          <button type="button" class="google-account-card" data-email="${esc(acc.email)}" data-name="${esc(acc.name)}">
+            <img src="${esc(acc.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(acc.name || acc.email)}&background=00E5FF&color=000&bold=true`)}" alt="" class="google-account-avatar">
+            <div class="google-account-info">
+              <div class="google-account-name"><span>${esc(acc.name)}</span></div>
+              <div class="google-account-email">${esc(acc.email)}</div>
+            </div>
+            <span class="google-account-arrow">→</span>
+          </button>
+        `).join('')}
+      </div>` : '';
+
+    const emailHtml = emailSignIn ? `
+      ${google ? `<div class="persona-divider"><span>Or with email · development only</span></div>` : ''}
+      ${recentHtml}
+      <form id="googleSignInForm" class="auth-form-section" novalidate>
+        <div class="auth-input-group">
+          <label for="googleAuthEmail">Email</label>
+          <div class="auth-input-wrapper">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            <input type="email" id="googleAuthEmail" class="auth-input" placeholder="you@example.com" value="" required autocomplete="email" inputmode="email" autocapitalize="off">
           </div>
-          ${this.recentAccounts.map(acc => `
-            <button type="button" class="google-account-card" data-email="${AuthManager.esc(acc.email)}" data-name="${AuthManager.esc(acc.name)}" data-avatar="${AuthManager.esc(acc.avatar || '')}">
-              <img src="${AuthManager.esc(acc.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(acc.name)}&background=00E5FF&color=000&bold=true`)}" alt="${AuthManager.esc(acc.name)}" class="google-account-avatar">
-              <div class="google-account-info">
-                <div class="google-account-name">
-                  <span>${AuthManager.esc(acc.name)}</span>
-                </div>
-                <div class="google-account-email">${AuthManager.esc(acc.email)}</div>
-              </div>
-              <span class="google-account-arrow">→</span>
-            </button>
-          `).join('')}
+          <div class="auth-error-msg" id="googleAuthEmailError">Enter a valid email address.</div>
         </div>
-        <div class="persona-divider">
-          <span>Or use another email</span>
+
+        <div class="auth-input-group">
+          <label for="googleAuthName">Your name <span class="auth-optional">(for new accounts)</span></label>
+          <div class="auth-input-wrapper">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <input type="text" id="googleAuthName" class="auth-input" placeholder="Your name" value="" autocomplete="name">
+          </div>
         </div>
-      `
-      : '';
+
+        <button type="submit" class="${google ? 'btn-secondary' : 'btn-primary'} auth-submit" id="btnGoogleAuthAction">
+          <span id="btnGoogleAuthText">Continue</span>
+        </button>
+      </form>` : '';
+
+    let desc;
+    let body;
+    if (!config) {
+      desc = 'One moment…';
+      body = `<div class="auth-loading" role="status"><span class="auth-spinner" aria-hidden="true"></span>Getting sign-in ready</div>`;
+    } else if (!google && !emailSignIn) {
+      desc = "Sign-in isn't available yet.";
+      body = `<p class="auth-unavailable">This BeePack server doesn't have Google sign-in set up yet. If you run it, add <code>GOOGLE_CLIENT_ID</code> to its settings.</p>`;
+    } else {
+      desc = google
+        ? 'Use your Google account. New here? Your BeePack account is created automatically.'
+        : "New here? Enter your email and we'll create your account.";
+      body = googleHtml + emailHtml;
+    }
 
     modal.innerHTML = `
       <div class="auth-modal-card auth-sheet" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -458,84 +613,48 @@ class AuthManager {
 
         <div class="auth-modal-header">
           <h2 class="auth-modal-title" id="authModalTitle">Sign in to BeePack</h2>
-          <p class="auth-modal-desc">New here? Enter your email and we'll create your account.</p>
+          <p class="auth-modal-desc">${esc(desc)}</p>
         </div>
 
         <div class="auth-modal-body">
-          ${recentAccountsHtml}
-
-          <form id="googleSignInForm" class="auth-form-section" novalidate>
-            <div class="auth-input-group">
-              <label for="googleAuthEmail">Email</label>
-              <div class="auth-input-wrapper">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
-                <input type="email" id="googleAuthEmail" class="auth-input" placeholder="you@example.com" value="" required autocomplete="email" inputmode="email" autocapitalize="off">
-              </div>
-              <div class="auth-error-msg" id="googleAuthEmailError">Enter a valid email address.</div>
-            </div>
-
-            <div class="auth-input-group">
-              <label for="googleAuthName">Your name <span class="auth-optional">(for new accounts)</span></label>
-              <div class="auth-input-wrapper">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <input type="text" id="googleAuthName" class="auth-input" placeholder="Your name" value="" autocomplete="name">
-              </div>
-            </div>
-
-            <button type="submit" class="btn-primary auth-submit" id="btnGoogleAuthAction">
-              <span id="btnGoogleAuthText">Continue</span>
-            </button>
-          </form>
+          ${body}
+          <p class="auth-form-error" id="authFormError" role="alert" hidden></p>
+          <p class="auth-status" id="authStatus" aria-live="polite"></p>
         </div>
       </div>
     `;
 
     modal.querySelector('#btnAuthClose').addEventListener('click', () => this.closeAuthModal());
 
-    // 1-Click Recent Account click
+    const nativeBtn = modal.querySelector('#btnGoogleNative');
+    if (nativeBtn) nativeBtn.addEventListener('click', () => this.signInWithGoogleNative());
+
     modal.querySelectorAll('.google-account-card').forEach(card => {
       card.addEventListener('click', () => {
-        const email = card.getAttribute('data-email');
-        const name = card.getAttribute('data-name');
-        const avatar = card.getAttribute('data-avatar');
-        this.loginWithGoogle({
-          googleId: "google_" + Date.now(),
-          email,
-          name,
-          profileImage: avatar
-        });
+        this.loginWithEmail({ email: card.getAttribute('data-email'), name: card.getAttribute('data-name') });
       });
     });
 
-    // Form Submit
     const form = modal.querySelector('#googleSignInForm');
-    const emailInput = modal.querySelector('#googleAuthEmail');
-    const nameInput = modal.querySelector('#googleAuthName');
-    const emailError = modal.querySelector('#googleAuthEmailError');
+    if (form) {
+      const emailInput = modal.querySelector('#googleAuthEmail');
+      const nameInput = modal.querySelector('#googleAuthName');
+      const emailError = modal.querySelector('#googleAuthEmailError');
 
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const email = (emailInput.value || "").trim();
-      const name = (nameInput.value || "").trim();
-
-      if (!email || !email.includes('@') || !email.includes('.')) {
-        emailError.classList.add('visible');
-        emailInput.focus();
-        return;
-      }
-      emailError.classList.remove('visible');
-
-      this.loginWithGoogle({
-        googleId: "google_" + Date.now(),
-        email,
-        name
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const email = (emailInput.value || "").trim();
+        if (!email || !email.includes('@') || !email.includes('.')) {
+          emailError.classList.add('visible');
+          emailInput.focus();
+          return;
+        }
+        emailError.classList.remove('visible');
+        this.loginWithEmail({ email, name: nameInput.value });
       });
-    });
 
-    emailInput.addEventListener('input', () => {
-      emailError.classList.remove('visible');
-    });
-
+      emailInput.addEventListener('input', () => emailError.classList.remove('visible'));
+    }
   }
 
   bindGlobalAuthButtons() {
@@ -552,30 +671,42 @@ class AuthManager {
     });
   }
 
-  openAuthModal(clearInputs = false) {
+  openAuthModal() {
     let modal = document.getElementById('authModalOverlay');
     if (!modal) {
       this.setupAuthModal();
       modal = document.getElementById('authModalOverlay');
     }
 
-    // Refresh modal content to show latest accounts
-    this.renderModalContent(modal);
+    const show = () => {
+      this.renderModalContent(modal);
+      this.setBusy(false);
+      const slot = modal.querySelector('#gIdSignInDiv');
+      if (slot) this.renderGoogleButton(slot);
+      const emailInput = modal.querySelector('#googleAuthEmail');
+      // Focus the email field only when it's the only option (avoids popping the phone keyboard)
+      if (emailInput && !(this.authConfig && this.authConfig.google) && !AuthManager.isNativeApp()) {
+        setTimeout(() => emailInput.focus(), 100);
+      }
+    };
 
-    const emailInput = modal.querySelector('#googleAuthEmail');
-    const nameInput = modal.querySelector('#googleAuthName');
-    const emailError = modal.querySelector('#googleAuthEmailError');
-
-    if (emailError) emailError.classList.remove('visible');
-
-    if (clearInputs && emailInput) {
-      emailInput.value = '';
-      if (nameInput) nameInput.value = '';
-    }
-
+    show();
     modal.classList.add('open');
-    if (emailInput) {
-      setTimeout(() => emailInput.focus(), 100);
+
+    if (!this.authConfig) {
+      this.loadAuthConfig().then(() => {
+        if (!modal.classList.contains('open')) return;
+        if (this.authConfig) {
+          show();
+        } else {
+          const desc = modal.querySelector('.auth-modal-desc');
+          const body = modal.querySelector('.auth-modal-body');
+          if (desc) desc.textContent = "Can't reach the BeePack server.";
+          if (body) body.innerHTML = `<p class="auth-unavailable">Check your internet connection, then try again.</p><button type="button" class="btn-primary auth-submit" id="btnAuthRetry">Try again</button>`;
+          const retry = modal.querySelector('#btnAuthRetry');
+          if (retry) retry.addEventListener('click', () => this.openAuthModal());
+        }
+      });
     }
   }
 

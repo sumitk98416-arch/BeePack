@@ -13,6 +13,15 @@
   const SESSIONS_STORAGE_KEY = 'rb_local_sessions_v2';
   const SERVER_URL_STORAGE_KEY = 'rb_backend_url';
 
+  // The server the app uses: one set in Settings, else the one built into the
+  // app (frontend/js/config.js), else none (on-device demo mode)
+  function serverUrl() {
+    const saved = global.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+    if (saved) return saved;
+    const config = global.BEEPACK_CONFIG || {};
+    return typeof config.serverUrl === 'string' ? config.serverUrl.trim() : '';
+  }
+
   function createDefaultSeedData() {
     const now = Date.now();
     const daysAgo = (d) => new Date(now - d * 86400000).toISOString();
@@ -604,6 +613,12 @@
     const requireAuthFail = () => jsonResponse(401, { success: false, error: authResult.error || 'Unauthorized' });
 
     // --- AUTH ---
+    // On-device demo mode has no server to check Google sign-in, so it offers
+    // a local profile (email) only. Data stays on this phone.
+    if (upperMethod === 'GET' && pathname === '/api/auth/config') {
+      return jsonResponse(200, { success: true, google: null, emailSignIn: true, onDevice: true });
+    }
+
     if (upperMethod === 'POST' && pathname === '/api/auth/google') {
       let { googleId, email, name, profileImage, credential, idToken } = body;
       if (credential || idToken) {
@@ -863,6 +878,36 @@
       db.bags.push(newBag);
       saveDb(db);
       return jsonResponse(201, { success: true, bag: newBag });
+    }
+
+    // Guard mode (on-device: saved with the bag; no ESP32 can reach the phone in this mode)
+    const guardMatch = pathname.match(/^\/api\/user\/bags\/([^/]+)\/guard$/);
+    if (guardMatch && upperMethod === 'POST') {
+      if (!reqUser) return requireAuthFail();
+      if (typeof body.guardMode !== 'boolean') return jsonResponse(400, { success: false, error: 'guardMode must be true or false.' });
+      const db = getDb();
+      const bag = db.bags.find((b) => b.id === decodeURIComponent(guardMatch[1]) && b.userId === reqUser.id);
+      if (!bag) return jsonResponse(404, { success: false, error: 'Bag not found or unauthorized' });
+      if (!!bag.guardMode !== body.guardMode) {
+        bag.guardMode = body.guardMode;
+        bag.updatedAt = new Date().toISOString();
+        db.activities = db.activities || [];
+        db.activities.unshift({
+          activityId: `act_${Date.now()}`, id: `act_${Date.now()}`, userId: reqUser.id,
+          type: body.guardMode ? 'GUARD_ON' : 'GUARD_OFF', itemId: null, timestamp: new Date().toISOString(),
+          details: `Guard mode turned ${body.guardMode ? 'on' : 'off'} for ${bag.name}`
+        });
+        saveDb(db);
+      }
+      return jsonResponse(200, { success: true, bag });
+    }
+
+    // Phone notifications need the BeePack server (Firebase); not in on-device mode
+    if (pathname === '/api/push/config' && upperMethod === 'GET') {
+      return jsonResponse(200, { success: true, enabled: false });
+    }
+    if ((pathname === '/api/push/register' || pathname === '/api/push/unregister') && upperMethod === 'POST') {
+      return jsonResponse(200, { success: true, enabled: false });
     }
 
     const bagIdMatch = pathname.match(/^\/api\/user\/bags\/([^/]+)$/);
@@ -1426,14 +1471,15 @@
         return jsonResponse(200, { success: true, settings });
       }
       if (upperMethod === 'PUT') {
-        const { emailEnabled, pushEnabled, notifyOnMissing, notifyOnBagEvents, notifyOnItemRemoved, notifyOnReminders } = body;
+        const { emailEnabled, pushEnabled, notifyOnMissing, notifyOnSecurityAlert, notifyOnBagEvents, notifyOnItemRemoved, notifyOnReminders } = body;
         if (!settings) {
-          settings = { id: `nset_${Date.now()}`, userId: targetUserId, emailEnabled: emailEnabled !== undefined ? emailEnabled : true, pushEnabled: pushEnabled !== undefined ? pushEnabled : true, notifyOnMissing: notifyOnMissing !== undefined ? notifyOnMissing : true, notifyOnBagEvents: notifyOnBagEvents !== undefined ? notifyOnBagEvents : true, notifyOnItemRemoved: notifyOnItemRemoved !== undefined ? notifyOnItemRemoved : true, notifyOnReminders: notifyOnReminders !== undefined ? notifyOnReminders : true, dailySummaryEnabled: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+          settings = { id: `nset_${Date.now()}`, userId: targetUserId, emailEnabled: emailEnabled !== undefined ? emailEnabled : true, pushEnabled: pushEnabled !== undefined ? pushEnabled : true, notifyOnMissing: notifyOnMissing !== undefined ? notifyOnMissing : true, notifyOnSecurityAlert: notifyOnSecurityAlert !== undefined ? notifyOnSecurityAlert : true, notifyOnBagEvents: notifyOnBagEvents !== undefined ? notifyOnBagEvents : true, notifyOnItemRemoved: notifyOnItemRemoved !== undefined ? notifyOnItemRemoved : true, notifyOnReminders: notifyOnReminders !== undefined ? notifyOnReminders : true, dailySummaryEnabled: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
           db.notificationSettings.push(settings);
         } else {
           if (emailEnabled !== undefined) settings.emailEnabled = emailEnabled;
           if (pushEnabled !== undefined) settings.pushEnabled = pushEnabled;
           if (notifyOnMissing !== undefined) settings.notifyOnMissing = notifyOnMissing;
+          if (notifyOnSecurityAlert !== undefined) settings.notifyOnSecurityAlert = notifyOnSecurityAlert;
           if (notifyOnBagEvents !== undefined) settings.notifyOnBagEvents = notifyOnBagEvents;
           if (notifyOnItemRemoved !== undefined) settings.notifyOnItemRemoved = notifyOnItemRemoved;
           if (notifyOnReminders !== undefined) settings.notifyOnReminders = notifyOnReminders;
@@ -1561,7 +1607,8 @@
       // If the app uses a server, an unreachable server is reported as an error.
       // (Silently switching to the on-device database would show made-up data
       // and keep the user's changes off the server.)
-      const configuredServerUrl = global.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+      // (the website always talks to the server it was loaded from)
+      const configuredServerUrl = isNativeMobileApp() ? serverUrl() : global.localStorage.getItem(SERVER_URL_STORAGE_KEY);
       if (configuredServerUrl) {
         try {
           const target = configuredServerUrl.replace(/\/+$/, '') + urlStr;
@@ -1586,7 +1633,7 @@
     // Run client-side reminder scheduler every 10 seconds when running in app/offline mode
     if (typeof global.setInterval === 'function') {
       const timer = global.setInterval(() => {
-        if (isNativeMobileApp() && !global.localStorage.getItem(SERVER_URL_STORAGE_KEY)) {
+        if (isNativeMobileApp() && !serverUrl()) {
           try {
             checkPendingReminders();
           } catch (e) {}
@@ -1612,7 +1659,7 @@
       if (url && url.trim()) global.localStorage.setItem(SERVER_URL_STORAGE_KEY, url.trim());
       else global.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
     },
-    getServerUrl: () => global.localStorage.getItem(SERVER_URL_STORAGE_KEY) || ''
+    getServerUrl: () => serverUrl()
   };
 
   if (typeof module !== 'undefined' && module.exports) {

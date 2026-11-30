@@ -1,9 +1,7 @@
-const fs = require('fs');
-const path = require('path');
-
-// BEEPACK_DB_FILE lets tests (and deployments) use their own database file.
-const DB_FILE = process.env.BEEPACK_DB_FILE || path.join(__dirname, 'data', 'bag_database.json');
-const DB_DIR = path.dirname(DB_FILE);
+/**
+ * Demo data for development. A new development database starts with it; a new
+ * production database starts empty (only the built-in lists).
+ */
 
 const DEFAULT_SEED_DATA = {
   users: [
@@ -233,101 +231,4 @@ function initialData() {
   return DEFAULT_SEED_DATA;
 }
 
-// Write to a temp file, then rename over the real one: a crash mid-write can
-// no longer leave a half-written (corrupt) database.
-function writeFileAtomic(file, text) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf-8');
-  fs.renameSync(tmp, file);
-}
-
-function initDb() {
-  if (!fs.existsSync(DB_DIR)) {
-    fs.mkdirSync(DB_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DB_FILE)) {
-    writeFileAtomic(DB_FILE, JSON.stringify(initialData(), null, 2));
-  }
-}
-
-function getDb() {
-  initDb();
-  try {
-    const raw = fs.readFileSync(DB_FILE, 'utf-8');
-    const data = JSON.parse(raw);
-    
-    // Ensure all collections exist
-    if (!data.users) data.users = DEFAULT_SEED_DATA.users;
-    if (!data.schedules) data.schedules = DEFAULT_SEED_DATA.schedules;
-    if (!data.bags) data.bags = DEFAULT_SEED_DATA.bags;
-    if (!data.items) data.items = DEFAULT_SEED_DATA.items;
-    if (!data.reminders) data.reminders = DEFAULT_SEED_DATA.reminders;
-    if (!data.activities) data.activities = DEFAULT_SEED_DATA.activities;
-    if (!data.scans) data.scans = DEFAULT_SEED_DATA.scans;
-    if (!data.notifications) data.notifications = DEFAULT_SEED_DATA.notifications;
-    if (!data.notificationSettings) data.notificationSettings = DEFAULT_SEED_DATA.notificationSettings;
-    if (!data.lists) data.lists = DEFAULT_SEED_DATA.lists;
-
-    // Harmonize item fields (id <-> itemId, type, status)
-    data.items.forEach(item => {
-      if (!item.itemId) item.itemId = item.id;
-      if (!item.id) item.id = item.itemId;
-      if (!item.type) item.type = "REGULAR";
-      if (!item.status) item.status = "IN_BAG";
-    });
-
-    // Harmonize user fields (id <-> userId, avatar, username, useCase)
-    data.users.forEach(user => {
-      if (!user.userId) user.userId = user.id;
-      if (!user.id) user.id = user.userId;
-      if (!user.username) user.username = user.email ? user.email.split('@')[0] : 'user';
-      if (!user.avatar) user.avatar = user.profileImage || '';
-      if (!user.useCase) user.useCase = user.userType || 'student';
-    });
-
-    // Harmonize schedule fields (day, active)
-    data.schedules.forEach(sch => {
-      if (sch.active === undefined) sch.active = true;
-      if (!sch.day && sch.activeDays) sch.day = sch.activeDays;
-      if (!sch.activeDays && sch.day) sch.activeDays = Array.isArray(sch.day) ? sch.day : [sch.day];
-    });
-
-    return data;
-  } catch (err) {
-    // Never fall back to seed data here: the next save would overwrite every
-    // user's real data with it. Fail the request and leave the file for repair.
-    console.error(`!! Database file ${DB_FILE} could not be read. Fix or restore it; it was NOT overwritten.`, err.message);
-    throw new Error('Database unavailable');
-  }
-}
-
-// History is kept per user (newest first), so one busy user can't push
-// everyone else's history out, and the file doesn't grow forever.
-const HISTORY_LIMITS = { scans: 100, notifications: 100, sentEmails: 200, activities: 300 };
-
-function trimHistory(data) {
-  for (const [key, max] of Object.entries(HISTORY_LIMITS)) {
-    if (!Array.isArray(data[key])) continue;
-    const counts = new Map();
-    data[key] = data[key].filter((record) => {
-      const owner = (record && record.userId) || '_';
-      const n = (counts.get(owner) || 0) + 1;
-      counts.set(owner, n);
-      return n <= max;
-    });
-  }
-}
-
-function saveDb(data) {
-  initDb();
-  trimHistory(data);
-  writeFileAtomic(DB_FILE, JSON.stringify(data, null, 2));
-}
-
-module.exports = {
-  getDb,
-  saveDb,
-  writeFileAtomic,
-  DB_FILE,
-  DEFAULT_SEED_DATA
-};
+module.exports = { DEFAULT_SEED_DATA, initialData };

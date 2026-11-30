@@ -5615,3 +5615,198 @@ body.app-shell .ambient-spotlight {
 #landingPageView {
   padding-top: 0;
 }
+
+/* ==========================================================================
+   SIGN IN WITH GOOGLE
+   ========================================================================== */
+.auth-google {
+  display: flex;
+  justify-content: center;
+  margin: 0.25rem 0 0.5rem;
+}
+
+/* Google renders its own button inside this slot (fixed 44px tall) */
+.gis-button-slot {
+  width: 100%;
+  max-width: 400px;
+  min-height: 44px;
+  display: flex;
+  justify-content: center;
+}
+
+.gis-button-slot:empty {
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  animation: auth-pulse 1.2s ease-in-out infinite;
+}
+
+/* App: native Google sign-in button (Google's dark-theme style) */
+.btn-google-native {
+  width: 100%;
+  min-height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 20px;
+  border: 1px solid #8E918F;
+  border-radius: var(--radius-full);
+  background: #131314;
+  color: #E3E3E3;
+  font-family: Roboto, var(--font-sans);
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn-google-native:hover { background: #1E1F20; }
+.btn-google-native:active { transform: scale(0.98); }
+.btn-google-native:disabled { opacity: 0.6; cursor: default; transform: none; }
+.btn-google-native .google-g { flex-shrink: 0; }
+
+.auth-section-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 0.3rem;
+  text-align: left;
+}
+
+.auth-form-error {
+  margin: 0.75rem 0 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 59, 48, 0.35);
+  background: rgba(255, 59, 48, 0.08);
+  color: #FF8A80;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.auth-form-error[hidden] { display: none; }
+
+.auth-status {
+  min-height: 1.2em;
+  margin: 0.6rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.auth-status:empty { min-height: 0; margin: 0; }
+
+.auth-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 96px;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
+.auth-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-medium);
+  border-top-color: var(--accent-cyan);
+  animation: auth-spin 0.8s linear infinite;
+}
+
+.auth-unavailable {
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0 0 1rem;
+}
+
+.auth-unavailable code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--text-primary);
+}
+
+.auth-modal-overlay.is-busy .auth-google { opacity: 0.6; pointer-events: none; }
+
+.auth-submit.btn-secondary { width: 100%; justify-content: center; }
+
+@keyframes auth-spin { to { transform: rotate(360deg); } }
+@keyframes auth-pulse { 50% { opacity: 0.55; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-spinner, .gis-button-slot:empty { animation: none; }
+}
+
+/* ==========================================================================
+   GUARD MODE & SECURITY ALERT (dashboard "Your bag" card)
+   ========================================================================== */
+.db-list-icon.tone-danger { color: var(--status-red); background: rgba(255, 59, 48, 0.1); }
+
+.db-bag-state.is-open { color: var(--status-amber); }
+.db-bag-state.is-closed { color: var(--status-green); }
+
+.db-guard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.db-guard-text { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
+.db-guard-title { display: inline-flex; align-items: center; gap: 0.45rem; color: #FFFFFF; font-weight: 500; font-size: 0.95rem; }
+.db-guard-title .db-icon { color: var(--accent-cyan); }
+.db-guard-desc { color: var(--text-secondary); font-size: 0.85rem; line-height: 1.4; }
+.db-guard .switch { flex-shrink: 0; }
+
+.db-device.has-alert { border-color: rgba(255, 59, 48, 0.45); box-shadow: 0 0 0 1px rgba(255, 59, 48, 0.2), 0 8px 32px rgba(255, 59, 48, 0.12); }
+
+.db-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 59, 48, 0.4);
+  background: rgba(255, 59, 48, 0.1);
+  color: #FF8A80;
+}
+
+.db-alert .db-icon { flex-shrink: 0; margin-top: 0.1rem; animation: db-alert-pulse 1.2s ease-in-out infinite; }
+.db-alert strong { display: block; color: #FFFFFF; font-weight: 600; font-size: 0.92rem; }
+.db-alert span { display: block; font-size: 0.83rem; line-height: 1.4; margin-top: 0.15rem; }
+
+@keyframes db-alert-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .db-alert .db-icon { animation: none; } }
+
+.st-subhead {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.st-push-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-top: 0.9rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}

@@ -62,8 +62,9 @@ async function runTests() {
   const resetRes = await request('POST', '/api/reset-db');
   assert(resetRes.status === 200, "Database reset to initial clean state");
 
-  // Step 1: Google Authentication (New User)
-  console.log('\n--- 1. Testing Google Authentication ---');
+  // Step 1: Sign-in (New User). Development email sign-in; real Google
+  // sign-in is covered by test_google_auth.js
+  console.log('\n--- 1. Testing sign-in ---');
   const googleAuthRes = await request('POST', '/api/auth/google', {
     googleId: 'google_test_998877',
     email: 'sarah.engineer@gmail.com',
@@ -71,10 +72,10 @@ async function runTests() {
     profileImage: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150'
   });
 
-  assert(googleAuthRes.status === 200, "Google Auth returns HTTP 200");
+  assert(googleAuthRes.status === 200, "Sign-in returns HTTP 200");
   assert(googleAuthRes.body.token, "Session token generated");
-  assert(googleAuthRes.body.user.email === 'sarah.engineer@gmail.com', "Verified Google email preserved");
-  assert(googleAuthRes.body.user.emailVerified === true, "Google email marked verified");
+  assert(googleAuthRes.body.user.email === 'sarah.engineer@gmail.com', "Email preserved");
+  assert(googleAuthRes.body.user.emailVerified === false, "A typed-in email is not marked verified (only Google sign-in verifies it)");
   assert(googleAuthRes.body.user.onboardingCompleted === false, "New user onboarding flagged incomplete");
   assert(googleAuthRes.body.redirectTo === '/onboarding', "Redirect to onboarding");
 

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "82686611690",
+    "project_id": "beepack-f0f29",
+    "storage_bucket": "beepack-f0f29.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:82686611690:android:056e48e10c3700c96e4793",
+        "android_client_info": {
+          "package_name": "com.beepack.rememberingbag"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtUjDgbOFOaKah1sXQSspJjiBwJRLzYb0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

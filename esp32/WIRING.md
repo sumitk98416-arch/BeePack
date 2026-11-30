@@ -4,21 +4,19 @@ This document details the circuit schematic, pin mapping, power architecture, an
 
 ---
 
-## 1. Bill of Materials (BOM)
+## 1. Bill of Materials (what we built with, ₹1,045 total)
 
-| # | Component | Model / Specs | Qty | Estimated Cost | Notes |
-|---|---|---|---|---|---|
-| 1 | **Microcontroller** | ESP32-WROOM-32 (30-pin or 38-pin DevKit) | 1 | ~$4.50 | Dual-core 240MHz, Bluetooth 4.2 BLE + Wi-Fi |
-| 2 | **RFID Reader** | MFRC522 (13.56 MHz RFID Module) | 1 | ~$2.00 | SPI interface, 3.3V logic |
-| 3 | **RFID Tags** | NTAG213 / NTAG215 / Mifare Classic 1K Stickers | 10–20 | ~$5.00 | Adhesive stickers (anti-metal recommended for metal items) |
-| 4 | **Battery** | 3.7V Lithium-Polymer (LiPo) 1500–2000mAh | 1 | ~$6.00 | JST-PH 2.0 connector or solder pads |
-| 5 | **Charger & Protection** | TP4056 Micro-USB / Type-C 5V 1A LiPo Charger | 1 | ~$1.00 | Module with over-discharge & over-current protection |
-| 6 | **Magnetic Sensor** | Normally Open (NO) Reed Switch + Magnet | 1 | ~$1.20 | Detects bag zipper/flap opening |
-| 7 | **Audio Indicator** | 3V–5V Active Piezo Buzzer | 1 | ~$0.50 | Beeps for scan confirmation & missing alerts |
-| 8 | **Visual Indicator** | 5mm RGB LED or Bi-color LED (Common Cathode) | 1 | ~$0.30 | Status indicator (Green=Packed, Red=Missing, Blue=BLE) |
-| 9 | **Resistors** | 220Ω (x3 for LED), 10kΩ (pull-up for Reed switch) | 4 | ~$0.20 | Current limiting and pull-up |
-| 10| **Prototyping** | Mini Breadboard / Stripboard, Jumper wires | 1 set | ~$2.00 | Solderless or soldered perfboard |
-| 11| **Enclosure** | 3D Printed / Acrylic case (~80x60x25mm) | 1 | ~$3.00 | Protects electronics inside backpack side pocket |
+| # | Component | Model / Specs | Qty | Notes |
+|---|---|---|---|---|
+| 1 | **Microcontroller** | ESP32 dev board (Wi-Fi + Bluetooth, CP2102 USB) | 1 | Main controller |
+| 2 | **RFID Reader** | RC522 / MFRC522, 13.56 MHz, SPI | 1 | **3.3 V only.** Reads tags about 3–5 cm away |
+| 3 | **RFID Tags** | 13.56 MHz passive cards / tags | 5 | One per item, no battery |
+| 4 | **Bag sensor** | Reed switch module + magnet | 1 | At the bag opening: detects open / closed |
+| 5 | **Battery** | 3.7 V 500 mAh Li-Po | 1 | Portable power |
+| 6 | **Charger** | TP4056 Li-Po charging module | 1 | Charges the battery from USB |
+| 7 | **Prototyping** | Breadboard + jumper wires | 1 set | A PCB later |
+
+The status LED is the ESP32 board's own LED (GPIO 2). A buzzer and a battery voltage divider are optional: set `BUZZER_PIN` / `BATTERY_ADC_PIN` at the top of the firmware if you add them.
 
 ---
 
@@ -42,20 +40,15 @@ This document details the circuit schematic, pin mapping, power architecture, an
 
 ---
 
-### B. Peripherals & Sensors
+### B. Reed switch, LED and button
 
-| Component | Component Pin | ESP32 Pin | Wiring Notes |
+| Component | Pin | ESP32 Pin | Notes |
 |---|---|---|---|
-| **Reed Switch (Bag Open)** | Terminal 1 | **GPIO 4** | Configured with internal pull-up (`INPUT_PULLUP`). |
-| | Terminal 2 | **GND** | When zipper closes magnet near switch, pin goes LOW. |
-| **Manual Trigger Button** | Terminal 1 | **GPIO 0** (or **GPIO 15**) | Configured with `INPUT_PULLUP`. Pulls to GND when pressed. |
-| | Terminal 2 | **GND** | |
-| **Active Buzzer** | Positive (+) | **GPIO 26** | Direct or via 100Ω resistor for volume dampening. |
-| | Negative (-) | **GND** | |
-| **Status LED (Red)** | Anode (+) | **GPIO 27** | Via 220Ω resistor (Indicates Missing Items). |
-| **Status LED (Green)** | Anode (+) | **GPIO 14** | Via 220Ω resistor (Indicates 100% Packed). |
-| **Status LED (Blue)** | Anode (+) | **GPIO 12** | Via 220Ω resistor (Indicates BLE Connected). |
-| | Cathode (-) | **GND** | Common ground for RGB LED. |
+| **Reed switch module** | VCC | **3V3** | |
+| | GND | **GND** | |
+| | DO | **GPIO 27** | Read with `INPUT_PULLUP`. Bag **closed** (magnet near) = LOW. If open/closed come out reversed, change `REED_CLOSED_LEVEL` to `HIGH` in the firmware. |
+| **Status LED** | — | **GPIO 2** | The board's own LED. One long blink = all items present, fast blinks = items missing, rapid blinks = security alert. On while scanning and while the Wi-Fi setup portal is open. |
+| **Scan button** | — | **GPIO 0** | The board's BOOT button: press to scan. |
 
 ---
 
@@ -92,5 +85,5 @@ This document details the circuit schematic, pin mapping, power architecture, an
 
 - In active scanning mode, ESP32 draws **~80–120mA**.
 - In **BLE deep sleep**, ESP32 draws **< 15µA**.
-- The firmware enters deep sleep after 15 seconds of inactivity and wakes up instantly via **GPIO 4 (Reed switch)** or **GPIO 0 (Push button)**.
-- With a 1500mAh LiPo battery and 20 scans per day, battery life exceeds **2 to 3 weeks** on a single charge.
+- The current firmware stays awake (Wi-Fi on) so it can report the bag opening at any moment; with the 500 mAh battery expect hours, not weeks.
+- For long battery life (future work): a bare ESP32 module instead of a dev board, and deep sleep woken by the reed switch (GPIO 27 is an RTC pin, so it can wake the chip).

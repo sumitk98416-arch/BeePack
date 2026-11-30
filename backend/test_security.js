@@ -2,9 +2,8 @@
  * Security tests: authentication, per-user data isolation, ESP32 device keys,
  * production switches, session persistence and database safety.
  */
-const { startServer, tmpDir } = require('./test_helpers');
+const { startServer } = require('./test_helpers');
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { SessionStore } = require('./session_store');
@@ -135,9 +134,8 @@ async function run() {
   assert((await request('POST', '/api/auth/google', { email: `y.${stamp}@example.com` })).status === 200, 'ALLOW_DEMO_LOGIN=true re-enables it explicitly');
   delete process.env.ALLOW_DEMO_LOGIN;
   delete process.env.NODE_ENV;
-  const prodDb = path.join(tmpDir, 'prod.json');
-  const prodUsers = execFileSync(process.execPath, ['-e', "console.log(require('./database/db').getDb().users.length)"], {
-    cwd: path.join(__dirname, '..'), env: { ...process.env, NODE_ENV: 'production', BEEPACK_DB_FILE: prodDb }
+  const prodUsers = execFileSync(process.execPath, ['-e', "const d=require('./database');d.store.users.count().then(n=>{console.log(n);return d.close()})"], {
+    cwd: path.join(__dirname, '..'), env: { ...process.env, NODE_ENV: 'production', DATABASE_URL: '', BEEPACK_PGLITE_DIR: 'memory://' }
   }).toString().trim();
   assert(prodUsers === '0', 'A new production database starts empty (no demo users)');
 
@@ -162,32 +160,39 @@ async function run() {
   assert((await request('GET', '/api/user/schedule', null, west)).body.isTodayActive === false, 'A user whose local day differs is not affected');
 
   console.log('\n--- History is limited per user ---');
-  const dbMod = require('../database/db');
-  const snap = dbMod.getDb();
-  for (let i = 0; i < 105; i++) snap.scans.unshift({ id: `cap_a_${i}`, userId: 'cap_user_a', timestamp: new Date().toISOString() });
-  for (let i = 0; i < 5; i++) snap.scans.unshift({ id: `cap_b_${i}`, userId: 'cap_user_b', timestamp: new Date().toISOString() });
-  dbMod.saveDb(snap);
-  const after = dbMod.getDb().scans;
-  assert(after.filter(x => x.userId === 'cap_user_a').length === 100, 'A busy user keeps their newest 100 scans');
-  assert(after.filter(x => x.userId === 'cap_user_b').length === 5, "Another user's scan history is untouched");
+  const database = require('../database');
+  for (const id of ['cap_user_a', 'cap_user_b']) await database.store.users.insert({ id, email: `${id}.${stamp}@example.com` });
+  for (let i = 0; i < 105; i++) await database.store.scans.insert({ id: `cap_a_${i}`, userId: 'cap_user_a', timestamp: new Date().toISOString() });
+  for (let i = 0; i < 5; i++) await database.store.scans.insert({ id: `cap_b_${i}`, userId: 'cap_user_b', timestamp: new Date().toISOString() });
+  const keptA = await database.store.scans.find({ userId: 'cap_user_a' });
+  assert(keptA.length === 100 && keptA[0].id === 'cap_a_104', 'A busy user keeps their newest 100 scans');
+  assert((await database.store.scans.count({ userId: 'cap_user_b' })) === 5, "Another user's scan history is untouched");
+
+  console.log('\n--- Database integrity ---');
+  let dupError = null;
+  try { await database.store.users.insert({ id: 'dup_user', email: 'ALEX.RIVERA@example.com' }); } catch (e) { dupError = e; }
+  assert(dupError && dupError.code === '23505', 'Two accounts can never share an email (any letter case)');
+  const keyClash = await request('GET', '/api/user/bags', null, b.token);
+  let keyError = null;
+  try { await database.store.bags.insert({ id: 'dup_bag', userId: b.user.id, deviceKey: keyClash.body.bags[0].deviceKey }); } catch (e) { keyError = e; }
+  assert(keyError && keyError.code === '23505', 'Two bags can never share a device key');
 
   console.log('\n--- Sessions ---');
-  const reloaded = new SessionStore(process.env.BEEPACK_SESSIONS_FILE);
-  assert(!!reloaded.get(a.token), 'Sessions survive a server restart');
-  assert(!fs.readFileSync(process.env.BEEPACK_SESSIONS_FILE, 'utf-8').includes(a.token), 'The sessions file never contains a usable token');
+  const reloaded = new SessionStore();
+  assert(!!(await reloaded.get(a.token)), 'Sessions are stored in the database (they survive a server restart)');
+  const rawTokenRows = await database.db.query("SELECT 1 FROM sessions WHERE token_hash = $1", [a.token]);
+  assert(rawTokenRows.length === 0, 'The database never contains a usable token (only its hash)');
   await request('POST', '/api/auth/logout', null, a.token);
   assert((await request('GET', '/api/auth/me', null, a.token)).status === 401, 'Signed-out token stops working');
 
-  console.log('\n--- Database safety ---');
-  const dbFile = process.env.BEEPACK_DB_FILE;
-  const good_db = fs.readFileSync(dbFile, 'utf-8');
-  fs.writeFileSync(dbFile, '{ corrupted');
+  console.log('\n--- Database outage ---');
+  assert((await request('GET', '/api/health?deep=1')).body.database === 'ok', 'The deep health check reports the database');
+  await database.close();
   const broken = await request('GET', '/api/user/bags', null, b.token);
-  assert(broken.status === 503 && broken.body.success === false, 'A corrupt database file fails the request (503 JSON) instead of loading demo data');
-  assert(fs.readFileSync(dbFile, 'utf-8') === '{ corrupted', 'The corrupt file is left untouched for repair');
-  fs.writeFileSync(dbFile, good_db);
-  assert((await request('GET', '/api/user/bags', null, b.token)).status === 200, 'Works again once the file is restored');
-  assert(fs.readdirSync(tmpDir).every(f => !f.endsWith('.tmp')), 'Atomic writes leave no temp files behind');
+  assert(broken.status === 503 && broken.body.success === false && !JSON.stringify(broken.body).includes('PGlite'),
+    "When the database can't be reached, requests fail with 503 JSON (no internal details)");
+  assert((await request('GET', '/api/health?deep=1')).status === 503, 'The deep health check reports the outage');
+  assert((await request('GET', '/api/health')).status === 200, 'The plain health check (uptime pings) never touches the database');
 
   console.log('\n🎉 ALL SECURITY TESTS PASSED!\n');
   server.close();

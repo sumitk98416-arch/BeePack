@@ -6,7 +6,9 @@ This directory contains the ESP32 embedded software for the BeePack Smart Backpa
 
 Each sketch is in its own folder (Arduino IDE requires the folder name to match the `.ino`).
 
-1. **`smart_bag_wifi/smart_bag_wifi.ino`**: Wi-Fi firmware used with the mobile app. Sends scans and zipper events to the Node server. Set Wi-Fi, server URL and device key over Serial (`WIFI:<ssid>|<password>`, `SERVER:<http://ip:3000>`, `KEY:<device key>`) or via the `BeePack-Setup` access point at 192.168.4.1. In the app, set the same URL under **Settings → Device & Server**.
+1. **`smart_bag_wifi/smart_bag_wifi.ino`**: the bag's firmware, used with the app. It detects the bag opening and closing (reed switch, GPIO 27), scans the RFID tags when the bag closes (waits 0.8 s, scans 3 s, wakes every tag by switching the antenna off and on), and reports to the BeePack server, which alerts your phone. It knows the bag's item names (from the server, saved on the device for offline checks), prints unknown tag UIDs, and supports guard mode: opening the bag while it's on is a security alert. LED (GPIO 2): one long blink = all present, fast blinks = missing, rapid blinks = security alert.
+   - Serial commands (115200 baud): `s` scan now, `g` guard mode on/off, `l` list items, `STATUS`, and for setup `WIFI:<ssid>|<password>`, `SERVER:<http://ip:3000>`, `KEY:<device key>`, `RESET_WIFI`. Or set Wi-Fi, server and key on the `BeePack-Setup` Wi-Fi page at 192.168.4.1.
+   - Every event is also printed as one line: `EVENT:{"type":"missing_items|all_present|bag_opened|bag_closed|security_alert|guard_mode","detail":"...","ms":123}`.
 2. **`smart_bag_firmware/smart_bag_firmware.ino`**: BLE firmware with GATT server, MFRC522 multi-tag scanning loop, reed switch trigger, buzzer & LED control. Web Bluetooth only works in desktop Chrome/Edge, not inside the mobile app.
 3. **`uid_scanner_test/uid_scanner_test.ino`**: Simple diagnostic sketch to scan RFID stickers/cards and print their exact HEX UIDs over Serial Monitor.
 

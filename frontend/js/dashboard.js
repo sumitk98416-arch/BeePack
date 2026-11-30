@@ -30,7 +30,9 @@ const ICONS = {
   scan: '<path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.4" fill="currentColor" stroke="none"/>',
   settings: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  siren: '<path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1z"/><path d="M21 12h1M18.5 4.5 18 5M2 12h1M12 2v1M4.9 4.9l.7.7"/>'
 };
 const icon = (name, size = 18) => `<svg class="db-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 
@@ -41,8 +43,13 @@ const ACTIVITY_META = {
   ITEM_RETURNED: { icon: 'check', tone: 'ok' },
   ITEM_REMOVED: { icon: 'minus', tone: 'warn' },
   REMINDER_CREATED: { icon: 'bell', tone: 'info' },
-  REMINDER_FIRED: { icon: 'bell', tone: 'warn' }
+  REMINDER_FIRED: { icon: 'bell', tone: 'warn' },
+  SECURITY_ALERT: { icon: 'siren', tone: 'danger' },
+  GUARD_ON: { icon: 'shield', tone: 'info' },
+  GUARD_OFF: { icon: 'shield', tone: 'info' }
 };
+
+const AUTO_REFRESH_MS = 30000;
 
 class DashboardManager {
   constructor() {
@@ -105,6 +112,7 @@ class DashboardManager {
 
       this.loaded = true;
       this.render();
+      this.startAutoRefresh();
     } catch (err) {
       console.error('Dashboard data load error:', err);
       this.renderError();
@@ -171,7 +179,14 @@ class DashboardManager {
     const lastSeen = times.length ? new Date(Math.max(...times)).toISOString() : null;
     const online = lastSeen && (Date.now() - new Date(lastSeen).getTime()) < 15 * 60 * 1000;
     const battery = hwScans[0] && typeof hwScans[0].batteryLevel === 'number' ? hwScans[0].batteryLevel : null;
-    return { lastSeen, online, battery, bagEvent };
+    const bag = this.currentBag || {};
+    const isOpen = typeof bag.isOpen === 'boolean' ? bag.isOpen : (bagEvent ? bagEvent.type === 'BAG_OPENED' : null);
+    // A security alert stays shown until the bag is closed again or guard mode is switched off
+    const alert = this.activities.find(a => a.type === 'SECURITY_ALERT') || null;
+    const after = (a, b) => a && b && new Date(a.timestamp) > new Date(b.timestamp);
+    const cleared = this.activities.find(a => (a.type === 'BAG_CLOSED' || a.type === 'GUARD_OFF') && after(a, alert));
+    const securityAlert = alert && !cleared && isOpen ? alert : null;
+    return { lastSeen, online, battery, bagEvent, isOpen, guardMode: !!bag.guardMode, securityAlert };
   }
 
   scheduleText() {
@@ -311,19 +326,34 @@ class DashboardManager {
     const d = this.deviceInfo();
     const status = !d.lastSeen ? 'never' : d.online ? 'online' : 'idle';
     const title = { never: 'Not connected yet', online: 'Connected', idle: 'Connected' }[status];
+    const bagState = d.isOpen === null ? null : d.isOpen ? 'Open' : 'Closed';
     return `
-      <section class="db-card db-device is-${status}">
+      <section class="db-card db-device is-${status}${d.securityAlert ? ' has-alert' : ''}">
         <div class="db-card-head">
           <h3>Your bag</h3>
           <span class="db-device-state"><span class="db-device-dot"></span>${title}</span>
         </div>
+        ${d.securityAlert ? `
+          <div class="db-alert" role="alert">
+            ${icon('siren', 18)}
+            <div><strong>Opened while guard mode was on</strong><span>${esc(timeAgo(d.securityAlert.timestamp))}. If this wasn't you, check your bag.</span></div>
+          </div>` : ''}
         ${status === 'never' ? `
           <p class="db-empty">Your bag hasn't checked in yet. Connect its BeePack device to see live checks here.</p>
           <button class="db-link" data-go-settings="connection">Set up device</button>` : `
           <dl class="db-stats">
+            ${bagState ? `<div><dt>Bag</dt><dd class="db-bag-state is-${bagState.toLowerCase()}">${bagState}</dd></div>` : ''}
             <div><dt>Last seen</dt><dd>${esc(timeAgo(d.lastSeen))}</dd></div>
             ${d.battery !== null ? `<div><dt>Battery</dt><dd>${esc(d.battery)}%</dd></div>` : ''}
           </dl>`}
+        ${this.currentBag ? `
+          <label class="db-guard">
+            <span class="db-guard-text">
+              <span class="db-guard-title">${icon('shield', 16)} Guard mode</span>
+              <span class="db-guard-desc">${d.guardMode ? "You'll get an alert if the bag is opened." : 'Turn on to get an alert if your bag is opened.'}</span>
+            </span>
+            <span class="switch"><input type="checkbox" id="chkGuardMode" ${d.guardMode ? 'checked' : ''} aria-label="Guard mode"><span class="slider"></span></span>
+          </label>` : ''}
       </section>`;
   }
 
@@ -409,6 +439,33 @@ class DashboardManager {
     if (window.appViewManager) window.appViewManager.switchView('settings');
   }
 
+  async toggleGuard(input) {
+    if (!this.currentBag) return;
+    const wanted = input.checked;
+    input.disabled = true;
+    try {
+      const res = await this.api(`/api/user/bags/${encodeURIComponent(this.currentBag.id)}/guard`, { method: 'POST', body: JSON.stringify({ guardMode: wanted }) });
+      if (!res.success) throw new Error(res.error || 'Could not change guard mode.');
+      Object.assign(this.currentBag, res.bag);
+      if (window.settingsManager) window.settingsManager.toast(wanted ? "Guard mode is on. You'll be alerted if the bag is opened." : 'Guard mode is off.');
+      this.loadDashboardData();
+    } catch (err) {
+      input.checked = !wanted;
+      input.disabled = false;
+      if (window.settingsManager) window.settingsManager.toast(err.message, 'error');
+    }
+  }
+
+  // Keep the bag status live while the dashboard is on screen
+  startAutoRefresh() {
+    if (this.refreshTimer) return;
+    this.refreshTimer = setInterval(() => {
+      const visible = this.container && this.container.style.display !== 'none' && document.visibilityState === 'visible';
+      const typing = document.querySelector('#addReminderModalOverlay.open');
+      if (visible && !typing && window.authManager && window.authManager.token) this.loadDashboardData();
+    }, AUTO_REFRESH_MS);
+  }
+
   bindEvents() {
     const c = this.container;
 
@@ -429,6 +486,9 @@ class DashboardManager {
 
     const refresh = document.getElementById('btnDashRefresh');
     if (refresh) refresh.addEventListener('click', () => this.loadDashboardData());
+
+    const guard = document.getElementById('chkGuardMode');
+    if (guard) guard.addEventListener('change', () => this.toggleGuard(guard));
 
     c.querySelectorAll('[data-delete-reminder]').forEach(btn => {
       btn.addEventListener('click', async () => {
