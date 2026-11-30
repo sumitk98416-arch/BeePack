@@ -1,16 +1,12 @@
 /**
- * BeePack — Autonomous Email Notification Engine
- * Zero external dependency SMTP client (TLS/Net) with fallback to in-app delivery and log preview.
- * Dispatches beautifully branded HTML emails for:
- * - BAG_OPENED (Alert: Backpack opened)
- * - BAG_CLOSED (Confirmation: Backpack secured)
- * - REMINDER_FIRED (Prompt: Scheduled packing reminder)
- * - MISSING_ITEM (Daily sweep missing alert)
+ * BeePack — Email notifications
+ * Sends branded HTML emails through SMTP (Nodemailer) when configured,
+ * otherwise records them in the database outbox. Types:
+ * - BAG_OPENED, BAG_CLOSED, REMINDER_FIRED, MISSING_ITEM
  */
 
-const tls = require('tls');
-const net = require('net');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 const { getDb, saveDb } = require('../database/db');
 
 // Read SMTP Configuration from environment
@@ -23,101 +19,56 @@ const SMTP_CONFIG = {
   from: process.env.SMTP_FROM || process.env.MAIL_FROM || 'BeePack <no-reply@beepack.local>'
 };
 
+// Where links in emails point (the BeePack web app)
+const APP_URL = (process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
+
+// Escape user-provided text (names, items, notes) before putting it in email HTML
+const esc = (value) => String(value == null ? '' : value)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// Header values must be a single line (a line break would start a new header)
+const oneLine = (value) => String(value == null ? '' : value).replace(/[\r\n]+/g, ' ').trim();
+
+// Times in emails are shown in the recipient's timezone when we know it
+function formatTime(ts, timeZone) {
+  const opts = { hour: '2-digit', minute: '2-digit' };
+  try { return new Date(ts || Date.now()).toLocaleTimeString('en-US', timeZone ? { ...opts, timeZone } : opts); } catch (e) { return new Date(ts || Date.now()).toLocaleTimeString('en-US', opts); }
+}
+function formatDate(ts, timeZone) {
+  const opts = { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
+  try { return new Date(ts || Date.now()).toLocaleDateString('en-US', timeZone ? { ...opts, timeZone } : opts); } catch (e) { return new Date(ts || Date.now()).toLocaleDateString('en-US', opts); }
+}
+
 /**
- * Send raw email via pure Node.js SMTP / TLS
+ * Send an email over SMTP with Nodemailer, which encodes headers and bodies
+ * correctly, verifies the server's certificate, and (requireTLS) never sends
+ * the password over an unencrypted connection.
  */
-function sendViaSmtp({ from, to, subject, html, text }) {
-  return new Promise((resolve, reject) => {
-    if (!SMTP_CONFIG.host || !SMTP_CONFIG.user || !SMTP_CONFIG.pass) {
-      return reject(new Error("SMTP credentials not fully configured"));
-    }
-
-    const boundary = `----=_Part_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const rawMessage = [
-      `From: ${from || SMTP_CONFIG.from}`,
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      `Date: ${new Date().toUTCString()}`,
-      `MIME-Version: 1.0`,
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
-      ``,
-      `--${boundary}`,
-      `Content-Type: text/plain; charset=utf-8`,
-      `Content-Transfer-Encoding: 7bit`,
-      ``,
-      text || "Your BeePack notification",
-      ``,
-      `--${boundary}`,
-      `Content-Type: text/html; charset=utf-8`,
-      `Content-Transfer-Encoding: 7bit`,
-      ``,
-      html,
-      ``,
-      `--${boundary}--`,
-      `.`
-    ].join('\r\n');
-
-    const port = SMTP_CONFIG.port || 465;
-    const socket = (port === 465) 
-      ? tls.connect({ host: SMTP_CONFIG.host, port: 465, rejectUnauthorized: false })
-      : net.connect({ host: SMTP_CONFIG.host, port });
-
-    let step = 0;
-    let serverResponse = '';
-
-    socket.setTimeout(15000, () => {
-      socket.destroy();
-      reject(new Error("SMTP connection timed out"));
+let transporter = null;
+function getTransporter() {
+  if (!transporter) {
+    const secure = SMTP_CONFIG.secure || SMTP_CONFIG.port === 465;
+    transporter = nodemailer.createTransport({
+      host: SMTP_CONFIG.host,
+      port: SMTP_CONFIG.port,
+      secure,              // TLS from the start (port 465)
+      requireTLS: !secure, // otherwise insist on STARTTLS before logging in
+      auth: { user: SMTP_CONFIG.user, pass: SMTP_CONFIG.pass },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000
     });
+  }
+  return transporter;
+}
 
-    socket.on('error', (err) => {
-      reject(err);
-    });
-
-    socket.on('data', (data) => {
-      serverResponse += data.toString();
-      const code = serverResponse.slice(0, 3);
-
-      if (serverResponse.includes('\r\n')) {
-        const line = serverResponse;
-        serverResponse = '';
-
-        if (step === 0 && (code === '220')) {
-          step++;
-          socket.write(`EHLO localhost\r\n`);
-        } else if (step === 1 && (code === '250')) {
-          step++;
-          socket.write(`AUTH LOGIN\r\n`);
-        } else if (step === 2 && (code === '334')) {
-          step++;
-          socket.write(`${Buffer.from(SMTP_CONFIG.user).toString('base64')}\r\n`);
-        } else if (step === 3 && (code === '334')) {
-          step++;
-          socket.write(`${Buffer.from(SMTP_CONFIG.pass).toString('base64')}\r\n`);
-        } else if (step === 4 && (code === '235')) {
-          step++;
-          socket.write(`MAIL FROM:<${SMTP_CONFIG.user}>\r\n`);
-        } else if (step === 5 && (code === '250')) {
-          step++;
-          socket.write(`RCPT TO:<${to}>\r\n`);
-        } else if (step === 6 && (code === '250')) {
-          step++;
-          socket.write(`DATA\r\n`);
-        } else if (step === 7 && (code === '354')) {
-          step++;
-          socket.write(`${rawMessage}\r\n`);
-        } else if (step === 8 && (code === '250')) {
-          step++;
-          socket.write(`QUIT\r\n`);
-          socket.end();
-          resolve({ success: true, method: 'smtp_live' });
-        } else if (parseInt(code, 10) >= 400) {
-          socket.end();
-          reject(new Error(`SMTP error ${code}: ${line.trim()}`));
-        }
-      }
-    });
-  });
+async function sendViaSmtp({ from, to, subject, html, text }) {
+  if (!SMTP_CONFIG.host || !SMTP_CONFIG.user || !SMTP_CONFIG.pass) {
+    throw new Error("SMTP credentials not fully configured");
+  }
+  const info = await getTransporter().sendMail({ from: from || SMTP_CONFIG.from, to, subject, html, text });
+  return { success: true, method: 'smtp_live', messageId: info.messageId };
 }
 
 /**
@@ -133,8 +84,8 @@ async function sendEmail({ to, subject, html, text, type = "GENERAL", userId = n
     userId: userId || null, // never file an email under someone else (e.g. the demo user)
     type,
     from: SMTP_CONFIG.from,
-    to: to || "user@example.com",
-    subject,
+    to: oneLine(to),
+    subject: oneLine(subject),
     text: text || "BeePack Alert",
     html,
     metadata,
@@ -237,21 +188,21 @@ function buildEmailShell({ title, badgeText, badgeColor, preheader, contentHtml 
 /**
  * 1. Bag Opened Email
  */
-async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, hardwareId }) {
-  const timeFormatted = new Date(timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const dateFormatted = new Date(timestamp || Date.now()).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, hardwareId, timeZone }) {
+  const timeFormatted = formatTime(timestamp, timeZone);
+  const dateFormatted = formatDate(timestamp, timeZone);
 
   const contentHtml = `
     <h1 class="headline">⚠️ Your Backpack Was Opened</h1>
     <p class="description">
-      Hello ${userName || 'there'},<br>
+      Hello ${esc(userName || 'there')},<br>
       Your smart backpack zipper sensor detected that the bag was <strong>OPENED</strong> at <strong>${timeFormatted}</strong> on ${dateFormatted}.
     </p>
 
     <div class="info-card">
       <div class="info-row">
         <span class="info-label">Bag:</span>
-        <span class="info-value">${bagName || 'My College Bag'}</span>
+        <span class="info-value">${esc(bagName || 'My College Bag')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Event:</span>
@@ -259,7 +210,7 @@ async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, ha
       </div>
       <div class="info-row">
         <span class="info-label">Hardware Sensor:</span>
-        <span class="info-value">${hardwareId || 'ESP32-BAG-01'}</span>
+        <span class="info-value">${esc(hardwareId || 'ESP32-BAG-01')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Detection Time:</span>
@@ -271,7 +222,7 @@ async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, ha
       If you did not open your bag or left it unattended in a public area, please verify your belongings immediately.
     </p>
 
-    <a href="http://localhost:3000/#dashboard" class="btn-action">Check Bag Inventory on Dashboard →</a>
+    <a href="${APP_URL}/#dashboard" class="btn-action">Check Bag Inventory on Dashboard →</a>
   `;
 
   return sendEmail({
@@ -294,21 +245,21 @@ async function sendBagOpenedEmail({ userId, to, userName, bagName, timestamp, ha
 /**
  * 2. Bag Closed Email
  */
-async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, hardwareId }) {
-  const timeFormatted = new Date(timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const dateFormatted = new Date(timestamp || Date.now()).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, hardwareId, timeZone }) {
+  const timeFormatted = formatTime(timestamp, timeZone);
+  const dateFormatted = formatDate(timestamp, timeZone);
 
   const contentHtml = `
     <h1 class="headline">🔒 Backpack Secured & Closed</h1>
     <p class="description">
-      Hello ${userName || 'there'},<br>
+      Hello ${esc(userName || 'there')},<br>
       Your smart backpack zipper sensor confirmed that the bag was <strong>CLOSED & SECURED</strong> at <strong>${timeFormatted}</strong> on ${dateFormatted}.
     </p>
 
     <div class="info-card">
       <div class="info-row">
         <span class="info-label">Bag:</span>
-        <span class="info-value">${bagName || 'My College Bag'}</span>
+        <span class="info-value">${esc(bagName || 'My College Bag')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Status:</span>
@@ -316,7 +267,7 @@ async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, ha
       </div>
       <div class="info-row">
         <span class="info-label">Hardware Sensor:</span>
-        <span class="info-value">${hardwareId || 'ESP32-BAG-01'}</span>
+        <span class="info-value">${esc(hardwareId || 'ESP32-BAG-01')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Time:</span>
@@ -328,7 +279,7 @@ async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, ha
       Your RFID antenna is active and monitoring all registered essentials. Have a great, worry-free trip!
     </p>
 
-    <a href="http://localhost:3000/#dashboard" class="btn-action">Open BeePack Dashboard →</a>
+    <a href="${APP_URL}/#dashboard" class="btn-action">Open BeePack Dashboard →</a>
   `;
 
   return sendEmail({
@@ -351,33 +302,33 @@ async function sendBagClosedEmail({ userId, to, userName, bagName, timestamp, ha
 /**
  * 3. Reminder Email
  */
-async function sendReminderEmail({ userId, to, userName, itemName, reminderMessage, dueTime, bagName }) {
+async function sendReminderEmail({ userId, to, userName, itemName, reminderMessage, dueTime, bagName, timeZone }) {
   const timeFormatted = dueTime 
-    ? new Date(dueTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    ? formatTime(dueTime, timeZone)
     : 'Now';
 
   const contentHtml = `
-    <h1 class="headline">⏰ Don't Forget to Pack: ${itemName || 'Your Item'}</h1>
+    <h1 class="headline">⏰ Don't Forget to Pack: ${esc(itemName || 'Your Item')}</h1>
     <p class="description">
-      Hello ${userName || 'there'},<br>
-      This is your scheduled packing reminder for <strong>${itemName || 'your essential item'}</strong>.
+      Hello ${esc(userName || 'there')},<br>
+      This is your scheduled packing reminder for <strong>${esc(itemName || 'your essential item')}</strong>.
     </p>
 
     <div class="info-card" style="border-left: 4px solid #00E5FF;">
       <div style="font-size: 14px; font-weight: 600; color: #FFFFFF; margin-bottom: 8px;">Reminder Note:</div>
       <div style="font-size: 13px; color: #E2E8F0; line-height: 1.5; font-style: italic;">
-        "${reminderMessage || `Remember to pack your ${itemName || 'item'} into ${bagName || 'your backpack'}!`}"
+        "${reminderMessage ? esc(reminderMessage) : `Remember to pack your ${esc(itemName || 'item')} into ${esc(bagName || 'your backpack')}!`}"
       </div>
     </div>
 
     <div class="info-card">
       <div class="info-row">
         <span class="info-label">Item to Pack:</span>
-        <span class="info-value" style="color: #00E5FF;">${itemName || 'Tracked Item'}</span>
+        <span class="info-value" style="color: #00E5FF;">${esc(itemName || 'Tracked Item')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Target Bag:</span>
-        <span class="info-value">${bagName || 'My College Bag'}</span>
+        <span class="info-value">${esc(bagName || 'My College Bag')}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Scheduled Time:</span>
@@ -385,7 +336,7 @@ async function sendReminderEmail({ userId, to, userName, itemName, reminderMessa
       </div>
     </div>
 
-    <a href="http://localhost:3000/#dashboard" class="btn-action">Check Bag & Confirm Packed →</a>
+    <a href="${APP_URL}/#dashboard" class="btn-action">Check Bag & Confirm Packed →</a>
   `;
 
   return sendEmail({
@@ -398,7 +349,7 @@ async function sendReminderEmail({ userId, to, userName, itemName, reminderMessa
       title: "Packing Reminder Alert",
       badgeText: "Packing Reminder",
       badgeColor: "cyan",
-      preheader: `Reminder: Don't forget to pack ${itemName}!`,
+      preheader: `Reminder: Don't forget to pack ${esc(itemName)}!`,
       contentHtml
     }),
     metadata: { itemName, reminderMessage, dueTime }

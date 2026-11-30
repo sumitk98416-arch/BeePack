@@ -23,7 +23,13 @@
     {
       "key": "authToken",
       "value": "",
-      "type": "string"
+      "type": "string",
+      "description": "Session token returned by POST /auth/verify (sent as Authorization: Bearer)"
+    },
+    {
+      "key": "deviceKey",
+      "value": "",
+      "description": "The bag's device key (Settings > Device & server > Bag devices, or GET /api/user/bags)"
     }
   ],
   "item": [
@@ -35,7 +41,10 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -43,10 +52,18 @@
             },
             "url": {
               "raw": "{{baseUrl}}/auth/verify",
-              "host": ["{{baseUrl}}"],
-              "path": ["auth", "verify"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "verify"
+              ]
             },
-            "description": "Verifies Firebase ID token, creates or fetches User record, returns auth session token."
+            "description": "Verifies Firebase ID token, creates or fetches User record, returns auth session token.",
+            "auth": {
+              "type": "noauth"
+            }
           }
         }
       ]
@@ -58,13 +75,17 @@
           "name": "Get User Profile",
           "request": {
             "method": "GET",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
-            ],
+            "header": [],
             "url": {
               "raw": "{{baseUrl}}/users/{{userId}}/profile",
-              "host": ["{{baseUrl}}"],
-              "path": ["users", "{{userId}}", "profile"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{userId}}",
+                "profile"
+              ]
             },
             "description": "Retrieves user profile, use case, schedule, and bag items."
           }
@@ -74,8 +95,10 @@
           "request": {
             "method": "PUT",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -83,8 +106,14 @@
             },
             "url": {
               "raw": "{{baseUrl}}/users/{{userId}}/profile",
-              "host": ["{{baseUrl}}"],
-              "path": ["users", "{{userId}}", "profile"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{userId}}",
+                "profile"
+              ]
             },
             "description": "Updates profile details, avatar, useCase, and user schedule."
           }
@@ -98,16 +127,24 @@
           "name": "List Items",
           "request": {
             "method": "GET",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
-            ],
+            "header": [],
             "url": {
               "raw": "{{baseUrl}}/items?userId={{userId}}&type=REGULAR",
-              "host": ["{{baseUrl}}"],
-              "path": ["items"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "items"
+              ],
               "query": [
-                { "key": "userId", "value": "{{userId}}" },
-                { "key": "type", "value": "REGULAR" }
+                {
+                  "key": "userId",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "type",
+                  "value": "REGULAR"
+                }
               ]
             },
             "description": "Lists tracked items for a user, with optional filters for type (REGULAR/TEMPORARY) and status (IN_BAG/REMOVED)."
@@ -118,8 +155,10 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -127,8 +166,12 @@
             },
             "url": {
               "raw": "{{baseUrl}}/items",
-              "host": ["{{baseUrl}}"],
-              "path": ["items"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "items"
+              ]
             },
             "description": "Creates an item in the bag inventory, sets status IN_BAG, logs ITEM_ADDED activity."
           }
@@ -138,8 +181,10 @@
           "request": {
             "method": "PUT",
             "header": [
-              { "key": "Content-Type", "value": "application/json" },
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -147,8 +192,13 @@
             },
             "url": {
               "raw": "{{baseUrl}}/items/{{itemId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["items", "{{itemId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "items",
+                "{{itemId}}"
+              ]
             },
             "description": "Updates item name, type, rfidUid, or status."
           }
@@ -157,13 +207,16 @@
           "name": "Delete Item",
           "request": {
             "method": "DELETE",
-            "header": [
-              { "key": "Authorization", "value": "Bearer {{authToken}}" }
-            ],
+            "header": [],
             "url": {
               "raw": "{{baseUrl}}/items/{{itemId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["items", "{{itemId}}"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "items",
+                "{{itemId}}"
+              ]
             },
             "description": "Deletes an item from inventory."
           }
@@ -178,7 +231,10 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -186,8 +242,13 @@
             },
             "url": {
               "raw": "{{baseUrl}}/rfid/register",
-              "host": ["{{baseUrl}}"],
-              "path": ["rfid", "register"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "rfid",
+                "register"
+              ]
             },
             "description": "Associates an RFID tag UID to an existing item."
           }
@@ -197,7 +258,15 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Device-Key",
+                "value": "{{deviceKey}}",
+                "description": "The bag's device key"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -205,10 +274,18 @@
             },
             "url": {
               "raw": "{{baseUrl}}/rfid/scan",
-              "host": ["{{baseUrl}}"],
-              "path": ["rfid", "scan"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "rfid",
+                "scan"
+              ]
             },
-            "description": "ESP32 hardware scan trigger. Flips status IN_BAG <-> REMOVED, writes activity (ITEM_REMOVED or ITEM_RETURNED), and dispatches notification."
+            "description": "ESP32 hardware scan trigger. Flips status IN_BAG <-> REMOVED, writes activity (ITEM_REMOVED or ITEM_RETURNED), and dispatches notification. Sent by the ESP32: authenticates with the X-Device-Key header (no user token).",
+            "auth": {
+              "type": "noauth"
+            }
           }
         },
         {
@@ -216,7 +293,15 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Device-Key",
+                "value": "{{deviceKey}}",
+                "description": "The bag's device key"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -224,10 +309,18 @@
             },
             "url": {
               "raw": "{{baseUrl}}/bag/event",
-              "host": ["{{baseUrl}}"],
-              "path": ["bag", "event"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "bag",
+                "event"
+              ]
             },
-            "description": "ESP32 sends bag zipper OPEN/CLOSE event. Logs BAG_OPENED or BAG_CLOSED activity and dispatches notification."
+            "description": "ESP32 sends bag zipper OPEN/CLOSE event. Logs BAG_OPENED or BAG_CLOSED activity and dispatches notification. Sent by the ESP32: authenticates with the X-Device-Key header (no user token).",
+            "auth": {
+              "type": "noauth"
+            }
           }
         }
       ]
@@ -240,7 +333,10 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -248,8 +344,12 @@
             },
             "url": {
               "raw": "{{baseUrl}}/reminders",
-              "host": ["{{baseUrl}}"],
-              "path": ["reminders"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders"
+              ]
             },
             "description": "Creates a reminder with status PENDING, logs REMINDER_CREATED activity."
           }
@@ -260,13 +360,21 @@
             "method": "GET",
             "url": {
               "raw": "{{baseUrl}}/reminders?userId={{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["reminders"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "reminders"
+              ],
               "query": [
-                { "key": "userId", "value": "{{userId}}" }
+                {
+                  "key": "userId",
+                  "value": "{{userId}}"
+                }
               ]
             },
-            "description": "Lists reminders for a user."
+            "description": "Lists reminders for a user.",
+            "header": []
           }
         }
       ]
@@ -280,14 +388,25 @@
             "method": "GET",
             "url": {
               "raw": "{{baseUrl}}/activity?userId={{userId}}&limit=20",
-              "host": ["{{baseUrl}}"],
-              "path": ["activity"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "activity"
+              ],
               "query": [
-                { "key": "userId", "value": "{{userId}}" },
-                { "key": "limit", "value": "20" }
+                {
+                  "key": "userId",
+                  "value": "{{userId}}"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
               ]
             },
-            "description": "Returns timeline activity feed, sorted newest to oldest."
+            "description": "Returns timeline activity feed, sorted newest to oldest.",
+            "header": []
           }
         }
       ]
@@ -301,13 +420,22 @@
             "method": "GET",
             "url": {
               "raw": "{{baseUrl}}/notifications/settings?userId={{userId}}",
-              "host": ["{{baseUrl}}"],
-              "path": ["notifications", "settings"],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "settings"
+              ],
               "query": [
-                { "key": "userId", "value": "{{userId}}" }
+                {
+                  "key": "userId",
+                  "value": "{{userId}}"
+                }
               ]
             },
-            "description": "Returns notification settings for user."
+            "description": "Returns notification settings for user.",
+            "header": []
           }
         },
         {
@@ -315,7 +443,10 @@
           "request": {
             "method": "PUT",
             "header": [
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -323,13 +454,28 @@
             },
             "url": {
               "raw": "{{baseUrl}}/notifications/settings",
-              "host": ["{{baseUrl}}"],
-              "path": ["notifications", "settings"]
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "notifications",
+                "settings"
+              ]
             },
             "description": "Updates user notification preferences."
           }
         }
       ]
     }
-  ]
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{authToken}}",
+        "type": "string"
+      }
+    ]
+  }
 }

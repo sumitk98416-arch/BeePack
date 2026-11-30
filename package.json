@@ -6,12 +6,13 @@
   "scripts": {
     "start": "node backend/server.js",
     "dev": "node backend/server.js",
-    "test": "node backend/test_api.js && node backend/test_v2_flow.js && node backend/test_beepack_backend.js && node backend/test_tag_pairing.js && node backend/test_security.js",
+    "test": "node backend/test_api.js && node backend/test_v2_flow.js && node backend/test_beepack_backend.js && node backend/test_tag_pairing.js && node backend/test_security.js && node backend/test_email.js",
     "test:api": "node backend/test_api.js",
     "test:v2": "node backend/test_v2_flow.js",
     "test:person2": "node backend/test_beepack_backend.js",
     "test:pairing": "node backend/test_tag_pairing.js",
     "test:security": "node backend/test_security.js",
+    "test:email": "node backend/test_email.js",
     "cap:sync": "npx cap sync",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios"
@@ -35,6 +36,7 @@
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.4",
     "cors": "^2.8.5",
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "nodemailer": "^10.6.1"
   }
 }

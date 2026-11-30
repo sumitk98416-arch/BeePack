@@ -71,7 +71,8 @@ npm run test:security   # auth, data isolation, device keys
 | `ALLOW_DB_RESET` | — | `true` enables `POST /api/reset-db` (wipes all data; tests only) |
 | `BEEPACK_DB_FILE` | `database/data/bag_database.json` | Database file location |
 | `BEEPACK_SESSIONS_FILE` | next to the database | Sessions file location |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | — | Real email delivery (otherwise emails are only recorded) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | — | Real email delivery (otherwise emails are only recorded). Port 465 (SSL) or 587 (STARTTLS); the password is never sent without encryption |
+| `APP_URL` | `http://localhost:3000` | Address of the BeePack web app, used for links in emails |
 
 ---
 

@@ -577,8 +577,11 @@ app.delete('/api/user/bags/:id', requireAuth, (req, res) => {
   }
 
   db.bags.splice(bagIndex, 1);
+  const removedIds = db.items.filter(i => i.bagId === id).flatMap(i => [i.id, i.itemId]);
   db.items = db.items.filter(i => i.bagId !== id);
   db.scans = db.scans.filter(s => s.bagId !== id);
+  // Reminders for the deleted items would otherwise still fire
+  db.reminders = (db.reminders || []).filter(r => !removedIds.includes(r.itemId));
 
   saveDb(db);
   res.json({ success: true, message: "Bag and associated items deleted" });
@@ -692,7 +695,8 @@ app.delete('/api/user/items/:id', requireAuth, (req, res) => {
     return res.status(404).json({ success: false, error: "Item not found or unauthorized" });
   }
 
-  db.items.splice(itemIndex, 1);
+  const [removed] = db.items.splice(itemIndex, 1);
+  db.reminders = (db.reminders || []).filter(r => r.itemId !== removed.id && r.itemId !== removed.itemId);
   saveDb(db);
   res.json({ success: true, message: "Item deleted" });
 });
@@ -2020,11 +2024,11 @@ app.post('/api/emails/test', requireAuth, async (req, res) => {
 
     let result;
     if (type === 'BAG_CLOSED') {
-      result = await sendBagClosedEmail({ userId: user.id, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
+      result = await sendBagClosedEmail({ userId: user.id, timeZone: user.timeZone, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
     } else if (type === 'REMINDER' || type === 'REMINDER_FIRED') {
-      result = await sendReminderEmail({ userId: user.id, to, userName, itemName: 'Laptop Charger', reminderMessage: 'Pack charger before leaving for evening lab!', dueTime: new Date().toISOString(), bagName: bag.name });
+      result = await sendReminderEmail({ userId: user.id, timeZone: user.timeZone, to, userName, itemName: 'Laptop Charger', reminderMessage: 'Pack charger before leaving for evening lab!', dueTime: new Date().toISOString(), bagName: bag.name });
     } else {
-      result = await sendBagOpenedEmail({ userId: user.id, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
+      result = await sendBagOpenedEmail({ userId: user.id, timeZone: user.timeZone, to, userName, bagName: bag.name, timestamp: new Date().toISOString(), hardwareId: bag.hardwareId });
     }
 
     res.json({ success: true, message: `Test email (${type}) sent successfully to ${to}`, email: result });
@@ -2280,6 +2284,13 @@ app.get('/docs', (req, res) => {
         <span>📦</span> Download Postman Collection
       </a>
     </header>
+
+    <div class="card">
+      <h2>Authentication</h2>
+      <p style="color: var(--text-muted); margin-bottom: 8px;"><strong>App requests:</strong> sign in with <code>POST /api/auth/google</code> (or <code>POST /auth/verify</code>) and send the returned token on every other request as <code>Authorization: Bearer &lt;token&gt;</code>. A user can only access their own data; a <code>userId</code> in the query, body or path must be the signed-in user (otherwise 403).</p>
+      <p style="color: var(--text-muted); margin-bottom: 8px;"><strong>ESP32 requests</strong> (<code>/api/hardware/scan</code>, <code>/rfid/scan</code>, <code>/bag/event</code>): send the bag's device key as <code>X-Device-Key</code>. The key identifies the bag and its owner. Get it from <code>GET /api/user/bags</code> (field <code>deviceKey</code>) or in the app under Settings → Device &amp; server.</p>
+      <p style="color: var(--text-muted);">Errors are JSON: <code>{ "success": false, "error": "…" }</code> with 400 (bad input), 401 (not signed in / bad device key), 403 (not yours), 404 (not found) or 503 (server unavailable).</p>
+    </div>
 
     <div class="card">
       <h2>Core Item State Machine</h2>

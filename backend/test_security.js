@@ -91,6 +91,17 @@ async function run() {
   const aliceScan = await request('POST', '/api/hardware/scan', { tags: [] }, null, { 'X-Device-Key': a.bag.deviceKey });
   assert(!aliceScan.body.scan.missingItems.some(m => m.name === 'Planted'), "Alice's bag scans only expect Alice's items");
 
+  // Reminders are removed with their item / bag (otherwise they still fire)
+  const tmpItem = (await request('POST', '/api/user/items', { bagId: a.bag.id, name: 'Temp', rfidUid: 'AB000009' }, a.token)).body.item;
+  await request('POST', '/api/reminders', { itemId: tmpItem.id, reminderTime: new Date(Date.now() + 3600000).toISOString() }, a.token);
+  await request('DELETE', `/api/user/items/${tmpItem.id}`, null, a.token);
+  assert(!(await request('GET', '/api/reminders', null, a.token)).body.reminders.some(r => r.itemId === tmpItem.id), "Deleting an item deletes its reminders");
+  const tmpBag = (await request('POST', '/api/user/bags', { name: 'Temp bag' }, b.token)).body.bag;
+  const bagItem = (await request('POST', '/api/user/items', { bagId: tmpBag.id, name: 'In temp bag', rfidUid: 'AB00000A' }, b.token)).body.item;
+  await request('POST', '/api/reminders', { itemId: bagItem.id, reminderTime: new Date(Date.now() + 3600000).toISOString() }, b.token);
+  await request('DELETE', `/api/user/bags/${tmpBag.id}`, null, b.token);
+  assert(!(await request('GET', '/api/reminders', null, b.token)).body.reminders.some(r => r.itemId === bagItem.id), "Deleting a bag deletes its items' reminders");
+
   console.log('\n--- Emails only go to your own address ---');
   const alert = await request('POST', '/api/notifications/send-missing-alert', { missingItems: [{ name: 'Keys' }], recipientEmail: 'victim@example.com' }, b.token);
   assert(alert.status === 200 && JSON.stringify(alert.body).includes(b.user.email) && !JSON.stringify(alert.body).includes('victim@example.com'), 'Missing-items alert ignores recipientEmail');

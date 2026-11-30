@@ -887,8 +887,10 @@
       }
       if (upperMethod === 'DELETE') {
         db.bags.splice(bagIndex, 1);
+        const removedIds = db.items.filter((i) => i.bagId === bagId).flatMap((i) => [i.id, i.itemId]);
         db.items = db.items.filter((i) => i.bagId !== bagId);
         db.scans = db.scans.filter((s) => s.bagId !== bagId);
+        db.reminders = (db.reminders || []).filter((r) => !removedIds.includes(r.itemId));
         saveDb(db);
         return jsonResponse(200, { success: true, message: 'Bag and associated items deleted' });
       }
@@ -964,7 +966,8 @@
         return jsonResponse(200, { success: true, item: db.items[idx] });
       }
       if (upperMethod === 'DELETE') {
-        db.items.splice(idx, 1);
+        const [removed] = db.items.splice(idx, 1);
+        db.reminders = (db.reminders || []).filter((r) => r.itemId !== removed.id && r.itemId !== removed.itemId);
         saveDb(db);
         return jsonResponse(200, { success: true, message: 'Item deleted' });
       }

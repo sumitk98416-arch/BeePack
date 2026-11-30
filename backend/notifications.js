@@ -79,6 +79,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
       sendBagOpenedEmail({
         userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
+        timeZone: user ? user.timeZone : undefined,
         userName: recipientName,
         bagName: (data && data.bagName) || bag.name,
         timestamp: notificationRecord.timestamp,
@@ -93,6 +94,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
       sendBagClosedEmail({
         userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
+        timeZone: user ? user.timeZone : undefined,
         userName: recipientName,
         bagName: (data && data.bagName) || bag.name,
         timestamp: notificationRecord.timestamp,
@@ -108,6 +110,7 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
       sendReminderEmail({
         userId: (user ? (user.userId || user.id) : userId),
         to: recipientEmail,
+        timeZone: user ? user.timeZone : undefined,
         userName: recipientName,
         itemName: item.name,
         reminderMessage: message,
