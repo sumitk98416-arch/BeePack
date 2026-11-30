@@ -175,7 +175,6 @@ async function sendEmail({ to, subject, html, text, type = "GENERAL", userId = n
     const db = getDb();
     if (!db.sentEmails) db.sentEmails = [];
     db.sentEmails.unshift(emailRecord);
-    if (db.sentEmails.length > 200) db.sentEmails = db.sentEmails.slice(0, 200);
     saveDb(db);
   } catch (dbErr) {
     console.error("Failed to save email to db:", dbErr);

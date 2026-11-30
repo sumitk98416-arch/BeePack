@@ -5,6 +5,13 @@
  */
 
 class AuthManager {
+  // Escape text before putting it into HTML (names and emails are user input)
+  static esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
   constructor() {
     this.token = localStorage.getItem('rb_session_token') || null;
     this.user = null;
@@ -46,6 +53,13 @@ class AuthManager {
           headers: { 'Authorization': `Bearer ${this.token}` }
         });
         const data = await res.json();
+        // Server unreachable or failing: keep the saved session for next time
+        // instead of signing the user out.
+        if (res.status >= 500) {
+          this.serverUnavailable = true;
+          this.updateNavAuthState();
+          return;
+        }
         if (data.success && data.user) {
           this.user = data.user;
           this.notifyChange();
@@ -163,7 +177,9 @@ class AuthManager {
       email,
       name: displayName,
       profileImage: avatarUrl,
-      credential: profileData.credential || null
+      credential: profileData.credential || null,
+      // so the server knows which day it is for this user ("bag days")
+      timeZone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return undefined; } })()
     };
 
     try {
@@ -260,15 +276,15 @@ class AuthManager {
 
       const initial = (this.user.name || 'U').charAt(0).toUpperCase();
       pill.innerHTML = `
-        <div class="user-avatar-btn" id="btnUserMenu" title="${this.user.name} (${this.user.email})">
-          ${this.user.profileImage ? `<img src="${this.user.profileImage}" alt="${this.user.name}" class="nav-avatar-img">` : `<span class="nav-avatar-char">${initial}</span>`}
-          <span class="nav-user-name">${this.user.name.split(' ')[0]}</span>
+        <div class="user-avatar-btn" id="btnUserMenu" title="${AuthManager.esc(this.user.name)} (${AuthManager.esc(this.user.email)})">
+          ${this.user.profileImage ? `<img src="${AuthManager.esc(this.user.profileImage)}" alt="${AuthManager.esc(this.user.name)}" class="nav-avatar-img">` : `<span class="nav-avatar-char">${initial}</span>`}
+          <span class="nav-user-name">${AuthManager.esc(this.user.name.split(' ')[0])}</span>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
         </div>
         <div class="user-dropdown-menu" id="userDropdownMenu">
           <div class="dropdown-header">
-            <div class="dropdown-name">${this.user.name}</div>
-            <div class="dropdown-email">${this.user.email}</div>
+            <div class="dropdown-name">${AuthManager.esc(this.user.name)}</div>
+            <div class="dropdown-email">${AuthManager.esc(this.user.email)}</div>
           </div>
           <div class="dropdown-divider"></div>
           <button class="dropdown-item" id="btnMenuDashboard">
@@ -346,7 +362,7 @@ class AuthManager {
         heroBadge.style.display = 'inline-flex';
         heroBadge.innerHTML = `
           <span class="hero-status-pulse"></span>
-          <span class="hero-status-text">Signed in as <strong>${this.user.name}</strong> (${this.user.email})</span>
+          <span class="hero-status-text">Signed in as <strong>${AuthManager.esc(this.user.name)}</strong> (${AuthManager.esc(this.user.email)})</span>
         `;
       }
 
@@ -413,17 +429,16 @@ class AuthManager {
       ? `
         <div class="google-account-list">
           <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.3rem; text-align: left;">
-            Select Google Account (1-Click Sign In)
+            Recent accounts
           </div>
           ${this.recentAccounts.map(acc => `
-            <button type="button" class="google-account-card" data-email="${acc.email}" data-name="${acc.name}" data-avatar="${acc.avatar || ''}">
-              <img src="${acc.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(acc.name)}&background=00E5FF&color=000&bold=true`}" alt="${acc.name}" class="google-account-avatar">
+            <button type="button" class="google-account-card" data-email="${AuthManager.esc(acc.email)}" data-name="${AuthManager.esc(acc.name)}" data-avatar="${AuthManager.esc(acc.avatar || '')}">
+              <img src="${AuthManager.esc(acc.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(acc.name)}&background=00E5FF&color=000&bold=true`)}" alt="${AuthManager.esc(acc.name)}" class="google-account-avatar">
               <div class="google-account-info">
                 <div class="google-account-name">
-                  <span>${acc.name}</span>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="#34A853"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                  <span>${AuthManager.esc(acc.name)}</span>
                 </div>
-                <div class="google-account-email">${acc.email}</div>
+                <div class="google-account-email">${AuthManager.esc(acc.email)}</div>
               </div>
               <span class="google-account-arrow">→</span>
             </button>

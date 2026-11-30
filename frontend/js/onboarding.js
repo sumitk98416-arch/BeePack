@@ -154,11 +154,11 @@ class OnboardingManager {
 
         <div class="account-card-preview">
           <div class="acc-avatar">
-            ${user.profileImage ? `<img src="${user.profileImage}" alt="${user.name}">` : `<span class="acc-initial">${user.name.charAt(0)}</span>`}
+            ${user.profileImage ? `<img src="${AuthManager.esc(user.profileImage)}" alt="${AuthManager.esc(user.name)}">` : `<span class="acc-initial">${AuthManager.esc(user.name.charAt(0))}</span>`}
           </div>
           <div class="acc-info">
-            <h3 class="acc-name">${user.name}</h3>
-            <p class="acc-email">${user.email}</p>
+            <h3 class="acc-name">${AuthManager.esc(user.name)}</h3>
+            <p class="acc-email">${AuthManager.esc(user.email)}</p>
             <span class="acc-verified-tag">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
               Google Email Verified
@@ -432,7 +432,7 @@ class OnboardingManager {
         <div class="bag-create-form">
           <div class="form-group">
             <label class="input-label" for="inputBagName">Bag Name</label>
-            <input type="text" id="inputBagName" class="styled-text-input" value="${this.bag.name}" placeholder="e.g. My Office Bag or College Backpack">
+            <input type="text" id="inputBagName" class="styled-text-input" value="${AuthManager.esc(this.bag.name)}" placeholder="e.g. My Office Bag or College Backpack">
           </div>
 
           <div class="hardware-link-badge">
@@ -503,11 +503,11 @@ class OnboardingManager {
             <div class="rfid-item-card" data-index="${idx}">
               <div class="rfid-item-left">
                 <span class="rfid-item-num">#${idx + 1}</span>
-                <input type="text" class="item-name-input" value="${item.name}" placeholder="Item name">
+                <input type="text" class="item-name-input" value="${AuthManager.esc(item.name)}" placeholder="Item name">
               </div>
               <div class="rfid-item-right">
                 ${item.rfidPairedAt
-                  ? `<span class="rfid-uid-badge" title="Paired RFID UID">${item.rfidUid}</span>`
+                  ? `<span class="rfid-uid-badge" title="Paired RFID UID">${AuthManager.esc(item.rfidUid)}</span>`
                   : `<span class="rfid-uid-badge is-demo" title="Demo tag: pair a real tag so the bag can detect this item">Not paired</span>`}
                 <button type="button" class="btn-sim-touch btn-pair-tag" title="Pair this item with a physical RFID tag">${item.rfidPairedAt ? 'Re-pair' : 'Pair Tag'}</button>
                 <button type="button" class="btn-remove-item" title="Remove item">✕</button>
@@ -636,7 +636,7 @@ class OnboardingManager {
         <div class="summary-card-grid">
           <div class="summary-item">
             <span class="summary-label">User Profile</span>
-            <span class="summary-val">${user.name} (${this.userType ? this.userType.toUpperCase() : 'USER'})</span>
+            <span class="summary-val">${AuthManager.esc(user.name)} (${this.userType ? this.userType.toUpperCase() : 'USER'})</span>
           </div>
           <div class="summary-item">
             <span class="summary-label">Active Schedule</span>
@@ -644,7 +644,7 @@ class OnboardingManager {
           </div>
           <div class="summary-item">
             <span class="summary-label">Bag Setup</span>
-            <span class="summary-val">${this.bag.name}</span>
+            <span class="summary-val">${AuthManager.esc(this.bag.name)}</span>
           </div>
           <div class="summary-item">
             <span class="summary-label">Tracked Belongings</span>

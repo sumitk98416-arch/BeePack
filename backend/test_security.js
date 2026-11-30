@@ -86,6 +86,11 @@ async function run() {
   const aliceItem = (await request('GET', '/api/user/items', null, a.token)).body.items.find(i => i.id === aItem.id);
   assert(aliceItem && aliceItem.name === 'Alice Laptop' && aliceItem.rfidUid === 'AA000001', "Alice's item is unchanged");
 
+  const bItem = (await request('POST', '/api/user/items', { bagId: b.bag.id, name: 'Planted', rfidUid: 'DE000001' }, b.token)).body.item;
+  assert((await request('PUT', `/api/user/items/${bItem.id}`, { bagId: a.bag.id }, b.token)).status === 404, "Bob can't move his item into Alice's bag");
+  const aliceScan = await request('POST', '/api/hardware/scan', { tags: [] }, null, { 'X-Device-Key': a.bag.deviceKey });
+  assert(!aliceScan.body.scan.missingItems.some(m => m.name === 'Planted'), "Alice's bag scans only expect Alice's items");
+
   console.log('\n--- Emails only go to your own address ---');
   const alert = await request('POST', '/api/notifications/send-missing-alert', { missingItems: [{ name: 'Keys' }], recipientEmail: 'victim@example.com' }, b.token);
   assert(alert.status === 200 && JSON.stringify(alert.body).includes(b.user.email) && !JSON.stringify(alert.body).includes('victim@example.com'), 'Missing-items alert ignores recipientEmail');
@@ -125,6 +130,36 @@ async function run() {
   }).toString().trim();
   assert(prodUsers === '0', 'A new production database starts empty (no demo users)');
 
+  console.log('\n--- API errors are JSON ---');
+  const missingRoute = await request('GET', '/api/does-not-exist', null, a.token);
+  assert(missingRoute.status === 404 && missingRoute.body.success === false, 'Unknown API route -> 404 JSON (not the web page)');
+  const badJson = await new Promise((resolve) => {
+    const req = http.request({ method: 'POST', hostname: '127.0.0.1', port: PORT, path: '/api/hardware/scan', headers: { 'Content-Type': 'application/json' } }, (res) => {
+      let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => resolve({ status: res.statusCode, body: d }));
+    });
+    req.end('{broken');
+  });
+  assert(badJson.status === 400 && JSON.parse(badJson.body).success === false && !badJson.body.includes('SyntaxError'), 'Malformed JSON -> 400 JSON without a stack trace');
+
+  console.log('\n--- "Bag day" follows the user\'s timezone ---');
+  // UTC+14 and UTC-11 are 25 hours apart, so they are always on different days
+  const dayIn = (tz) => new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: tz }).format(new Date()).slice(0, 3).toLowerCase();
+  const east = (await request('POST', '/api/auth/google', { email: `east.${stamp}@example.com`, timeZone: 'Pacific/Kiritimati' })).body.token;
+  const west = (await request('POST', '/api/auth/google', { email: `west.${stamp}@example.com`, timeZone: 'Pacific/Pago_Pago' })).body.token;
+  for (const t of [east, west]) await request('PUT', '/api/user/schedule', { activeDays: [dayIn('Pacific/Kiritimati')], startTime: '08:00', endTime: '17:00' }, t);
+  assert((await request('GET', '/api/user/schedule', null, east)).body.isTodayActive === true, "Today counts as a bag day in the user's own timezone");
+  assert((await request('GET', '/api/user/schedule', null, west)).body.isTodayActive === false, 'A user whose local day differs is not affected');
+
+  console.log('\n--- History is limited per user ---');
+  const dbMod = require('../database/db');
+  const snap = dbMod.getDb();
+  for (let i = 0; i < 105; i++) snap.scans.unshift({ id: `cap_a_${i}`, userId: 'cap_user_a', timestamp: new Date().toISOString() });
+  for (let i = 0; i < 5; i++) snap.scans.unshift({ id: `cap_b_${i}`, userId: 'cap_user_b', timestamp: new Date().toISOString() });
+  dbMod.saveDb(snap);
+  const after = dbMod.getDb().scans;
+  assert(after.filter(x => x.userId === 'cap_user_a').length === 100, 'A busy user keeps their newest 100 scans');
+  assert(after.filter(x => x.userId === 'cap_user_b').length === 5, "Another user's scan history is untouched");
+
   console.log('\n--- Sessions ---');
   const reloaded = new SessionStore(process.env.BEEPACK_SESSIONS_FILE);
   assert(!!reloaded.get(a.token), 'Sessions survive a server restart');
@@ -137,7 +172,7 @@ async function run() {
   const good_db = fs.readFileSync(dbFile, 'utf-8');
   fs.writeFileSync(dbFile, '{ corrupted');
   const broken = await request('GET', '/api/user/bags', null, b.token);
-  assert(broken.status === 500, 'A corrupt database file fails the request instead of loading demo data');
+  assert(broken.status === 503 && broken.body.success === false, 'A corrupt database file fails the request (503 JSON) instead of loading demo data');
   assert(fs.readFileSync(dbFile, 'utf-8') === '{ corrupted', 'The corrupt file is left untouched for repair');
   fs.writeFileSync(dbFile, good_db);
   assert((await request('GET', '/api/user/bags', null, b.token)).status === 200, 'Works again once the file is restored');

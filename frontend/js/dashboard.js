@@ -383,7 +383,7 @@ class DashboardManager {
         <div class="auth-modal-card db-modal" role="dialog" aria-modal="true" aria-labelledby="dbReminderTitle">
           <button class="auth-modal-close" id="btnCloseReminderModal" aria-label="Close">✕</button>
           <h2 class="auth-modal-title" id="dbReminderTitle">New reminder</h2>
-          <p class="auth-modal-desc">BeePack will email you at this time today.</p>
+          <p class="auth-modal-desc">BeePack will email you at this time, today or tomorrow if it has already passed.</p>
           <form id="formAddReminder" class="db-form">
             <label>Item
               <select id="reminderItemSelect" class="db-select">
@@ -452,6 +452,8 @@ class DashboardManager {
         const [h, m] = document.getElementById('reminderTimeInput').value.split(':');
         const due = new Date();
         due.setHours(parseInt(h, 10), parseInt(m, 10), 0, 0);
+        // A time that has already passed today means tomorrow, not "send now"
+        if (due <= new Date()) due.setDate(due.getDate() + 1);
         const data = await this.api('/api/reminders', {
           method: 'POST',
           body: JSON.stringify({

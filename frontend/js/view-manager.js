@@ -25,6 +25,9 @@ class AppViewManager {
     Promise.resolve(authReady).catch(() => {}).then(() => {
       const hash = window.location.hash;
       const user = window.authManager && window.authManager.user;
+      if (window.authManager && window.authManager.serverUnavailable && window.settingsManager) {
+        window.settingsManager.toast("Can't reach the BeePack server. Check your connection and reload.", 'error');
+      }
       // Like a real app: signed-in users open straight to their dashboard
       if ((!hash || hash === '#') && user && user.onboardingCompleted) {
         this.switchView('dashboard');

@@ -121,11 +121,30 @@ function requireUserOrDevice(req, res, next) {
   return requireDevice(req, res, next);
 }
 
+// ----------------------------------------------------
+// "Today" in the user's own timezone (sent by the app at sign-in). Without
+// this, a server in another timezone gets the day wrong for part of the day.
+// ----------------------------------------------------
+const DAY_CODES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+function isValidTimeZone(tz) {
+  if (typeof tz !== 'string' || !tz || tz.length > 64) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch (e) { return false; }
+}
+
+function todayCodeFor(user) {
+  const tz = user && user.timeZone;
+  if (isValidTimeZone(tz)) {
+    return new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: tz }).format(new Date()).slice(0, 3).toLowerCase();
+  }
+  return DAY_CODES[new Date().getDay()];
+}
+
 // Google Authentication Endpoint
 // Accepts Google ID token payload or OAuth profile info
 app.post('/api/auth/google', (req, res) => {
   if (rejectIfDemoLoginDisabled(res)) return;
-  let { googleId, email, name, profileImage, credential, idToken } = req.body;
+  let { googleId, email, name, profileImage, credential, idToken, timeZone } = req.body;
 
   if (credential || idToken) {
     const token = credential || idToken;
@@ -215,6 +234,12 @@ app.post('/api/auth/google', (req, res) => {
     if (!user.userId) user.userId = user.id;
     if (!user.avatar) user.avatar = user.profileImage;
     if (!user.useCase) user.useCase = user.userType || 'student';
+    saveDb(db);
+  }
+
+  // Remember the user's timezone so "bag days" follow their local day
+  if (isValidTimeZone(timeZone) && user.timeZone !== timeZone) {
+    user.timeZone = timeZone;
     saveDb(db);
   }
 
@@ -622,6 +647,10 @@ app.put('/api/user/items/:id', requireAuth, (req, res) => {
     return res.status(404).json({ success: false, error: "Item not found or unauthorized" });
   }
 
+  if (bagId && !db.bags.some(b => b.id === bagId && b.userId === req.user.id)) {
+    return res.status(404).json({ success: false, error: "Bag not found or unauthorized" });
+  }
+
   let cleanUid = db.items[itemIndex].rfidUid;
   let rfidPairedAt = db.items[itemIndex].rfidPairedAt || null;
   if (rfidUid) {
@@ -686,9 +715,8 @@ app.get('/api/user/schedule', requireAuth, (req, res) => {
     saveDb(db);
   }
 
-  // Check today's active status
-  const daysOfWeek = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const todayCode = daysOfWeek[new Date().getDay()];
+  // Check today's active status (in the user's timezone)
+  const todayCode = todayCodeFor(req.user);
   const isTodayActive = schedule.activeDays.includes(todayCode);
 
   res.json({
@@ -824,8 +852,7 @@ app.post('/api/bag/check', requireAuth, (req, res) => {
     activeDays: ["mon", "tue", "wed", "thu", "fri"]
   };
 
-  const daysOfWeek = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const todayCode = daysOfWeek[new Date().getDay()];
+  const todayCode = todayCodeFor(user);
   const isTodayActive = schedule.activeDays.includes(todayCode);
 
   // Retrieve expected items for this bag
@@ -872,7 +899,6 @@ app.post('/api/bag/check', requireAuth, (req, res) => {
   };
 
   db.scans.unshift(scanRecord);
-  if (db.scans.length > 100) db.scans = db.scans.slice(0, 100);
 
   // Handle Notifications on Missing Items
   let notificationDispatched = false;
@@ -1051,7 +1077,7 @@ app.post('/api/hardware/scan', requireDevice, (req, res) => {
   }
 
   // Proxy to bag check engine
-  const expectedItems = db.items.filter(i => i.bagId === bag.id);
+  const expectedItems = db.items.filter(i => i.bagId === bag.id && i.userId === bag.userId);
   const cleanUids = tags.map(normalizeUid).filter(Boolean);
 
   // A scan made while a pairing window is open is a pairing scan, not a bag
@@ -2396,9 +2422,33 @@ app.post('/api/reset-db', (req, res) => {
   res.json({ success: true, message: "Database reset to defaults" });
 });
 
+// Unknown API routes answer with JSON, not the web page
+const API_PREFIXES = ['/api', '/auth', '/users', '/items', '/rfid', '/bag', '/reminders', '/activity', '/notifications'];
+app.all('*', (req, res, next) => {
+  if (API_PREFIXES.some(p => req.path === p || req.path.startsWith(p + '/'))) {
+    return res.status(404).json({ success: false, error: `Not found: ${req.method} ${req.path}` });
+  }
+  next();
+});
+
 // Single Page App Fallback
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, '../frontend/index.html'));
+});
+
+// Errors become JSON (never an HTML page with a stack trace)
+app.use((err, req, res, next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, error: "Request body isn't valid JSON." });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, error: 'Request body is too large.' });
+  }
+  if (err && err.message === 'Database unavailable') {
+    return res.status(503).json({ success: false, error: 'The server is temporarily unavailable. Try again shortly.' });
+  }
+  console.error('Unhandled error:', err);
+  res.status(500).json({ success: false, error: 'Something went wrong on the server.' });
 });
 
 // Start background reminder scheduler & server when run directly

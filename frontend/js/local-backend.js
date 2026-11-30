@@ -938,6 +938,9 @@
       if (idx === -1) return jsonResponse(404, { success: false, error: 'Item not found or unauthorized' });
       if (upperMethod === 'PUT') {
         const { name, category, rfidUid, importance, bagId } = body;
+        if (bagId && !db.bags.some((b) => b.id === bagId && b.userId === reqUser.id)) {
+          return jsonResponse(404, { success: false, error: 'Bag not found or unauthorized' });
+        }
         let cleanUid = db.items[idx].rfidUid;
         let rfidPairedAt = db.items[idx].rfidPairedAt || null;
         if (rfidUid) {
@@ -1530,6 +1533,14 @@
     return /^\/(api|rfid|bag|reminders|activity|notifications|auth\/verify|users|items)(\/|\?|$)/.test(urlStr);
   }
 
+  function serverUnreachable() {
+    return jsonResponse(503, {
+      success: false,
+      offline: true,
+      error: "Can't reach the BeePack server. Check your connection and try again."
+    });
+  }
+
   function installFetchInterceptor() {
     if (typeof global.fetch !== 'function') return;
     const originalFetch = global.fetch.bind(global);
@@ -1544,14 +1555,16 @@
       const body = (init && init.body) || null;
       const headers = (init && init.headers) || {};
 
+      // If the app uses a server, an unreachable server is reported as an error.
+      // (Silently switching to the on-device database would show made-up data
+      // and keep the user's changes off the server.)
       const configuredServerUrl = global.localStorage.getItem(SERVER_URL_STORAGE_KEY);
       if (configuredServerUrl) {
         try {
           const target = configuredServerUrl.replace(/\/+$/, '') + urlStr;
           return await originalFetch(target, init);
         } catch (err) {
-          console.warn('[BeePack LocalBackend] Remote server unreachable, falling back to on-device DB:', err.message);
-          return handleLocalApi(method, urlStr, body, headers);
+          return serverUnreachable();
         }
       }
 
@@ -1559,11 +1572,11 @@
         return handleLocalApi(method, urlStr, body, headers);
       }
 
-      // Web browser served by Node/Express: try server first, fall back to local DB if server offline
+      // Web app served by the BeePack server
       try {
         return await originalFetch(input, init);
       } catch (err) {
-        return handleLocalApi(method, urlStr, body, headers);
+        return serverUnreachable();
       }
     };
 

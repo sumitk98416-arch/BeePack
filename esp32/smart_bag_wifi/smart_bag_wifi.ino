@@ -60,7 +60,10 @@ bool isScanning = false;
 
 String detectedTags[MAX_TAGS];
 int detectedTagCount = 0;
-int lastReedState = HIGH;
+int lastReedState = HIGH;          // last state we acted on
+int reedCandidate = HIGH;          // latest raw reading
+unsigned long reedCandidateSince = 0;
+const unsigned long REED_STABLE_MS = 200;
 String serialBuffer = "";
 
 // ================= FORWARD DECLARATIONS =================
@@ -100,6 +103,8 @@ void setup() {
   setLedStatus(false, false, false);
 
   lastReedState = digitalRead(REED_SWITCH_PIN);
+  reedCandidate = lastReedState;
+  reedCandidateSince = millis();
 
   // Initialize SPI & MFRC522 RFID
   SPI.begin(18, 19, 23, SS_PIN); // SCK=18, MISO=19, MOSI=23, SS=5
@@ -164,12 +169,17 @@ void loop() {
     triggerScan();
   }
 
-  // Reed switch zipper trigger
-  int currentReedState = digitalRead(REED_SWITCH_PIN);
-  if (currentReedState != lastReedState) {
-    delay(50); // Debounce
-    currentReedState = digitalRead(REED_SWITCH_PIN);
-    if (currentReedState != lastReedState) {
+  // Reed switch zipper trigger. Only a reading that has stayed the same for
+  // REED_STABLE_MS counts, so contact bounce or a brief glitch (e.g. while the
+  // buzzer or Wi-Fi draws current) doesn't report a false open/close.
+  int reedReading = digitalRead(REED_SWITCH_PIN);
+  if (reedReading != reedCandidate) {
+    reedCandidate = reedReading;
+    reedCandidateSince = millis();
+  }
+  if (reedCandidate != lastReedState && millis() - reedCandidateSince >= REED_STABLE_MS) {
+    int currentReedState = reedCandidate;
+    {
       lastReedState = currentReedState;
       if (currentReedState == LOW) {
         Serial.println(">> Bag CLOSED (Reed switch LOW). Sending CLOSE event & scanning...");
@@ -444,7 +454,8 @@ void triggerScan() {
 }
 
 void sendHardwareScan() {
-  StaticJsonDocument<512> doc;
+  // Room for MAX_TAGS UIDs of up to 20 hex chars each (7- and 10-byte tags)
+  StaticJsonDocument<1536> doc;
   doc["hardwareId"] = HARDWARE_ID;
   doc["battery"] = readBatteryPercentage();
   JsonArray tags = doc.createNestedArray("tags");
@@ -474,8 +485,12 @@ void sendHardwareScan() {
     String resp = http.getString();
     Serial.printf(">> HTTP %d from %s: %s\n", code, endpoint.c_str(), resp.c_str());
 
-    StaticJsonDocument<1024> respDoc;
-    if (deserializeJson(respDoc, resp) == DeserializationError::Ok) {
+    // Only scan.isAllPresent is needed; the filter keeps memory use tiny no
+    // matter how big the reply is (it grows with the number of items).
+    StaticJsonDocument<64> filter;
+    filter["scan"]["isAllPresent"] = true;
+    StaticJsonDocument<128> respDoc;
+    if (deserializeJson(respDoc, resp, DeserializationOption::Filter(filter)) == DeserializationError::Ok) {
       bool allPresent = respDoc["scan"]["isAllPresent"] | false;
       if (allPresent) {
         setLedStatus(false, true, false); // Green = all packed

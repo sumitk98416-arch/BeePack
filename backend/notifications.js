@@ -69,7 +69,6 @@ function dispatchNotification({ userId, type, title, message, data = {} }) {
 
   // Persist into notifications collection
   db.notifications.unshift(notificationRecord);
-  if (db.notifications.length > 100) db.notifications = db.notifications.slice(0, 100);
   saveDb(db);
 
   // Send real email if preferences allow

@@ -301,8 +301,26 @@ function getDb() {
   }
 }
 
+// History is kept per user (newest first), so one busy user can't push
+// everyone else's history out, and the file doesn't grow forever.
+const HISTORY_LIMITS = { scans: 100, notifications: 100, sentEmails: 200, activities: 300 };
+
+function trimHistory(data) {
+  for (const [key, max] of Object.entries(HISTORY_LIMITS)) {
+    if (!Array.isArray(data[key])) continue;
+    const counts = new Map();
+    data[key] = data[key].filter((record) => {
+      const owner = (record && record.userId) || '_';
+      const n = (counts.get(owner) || 0) + 1;
+      counts.set(owner, n);
+      return n <= max;
+    });
+  }
+}
+
 function saveDb(data) {
   initDb();
+  trimHistory(data);
   writeFileAtomic(DB_FILE, JSON.stringify(data, null, 2));
 }
 
