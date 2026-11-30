@@ -1,6 +1,35 @@
 # 🎒 BeePack (Smart Backpack)
 
-An intelligent, IoT-enabled backpack system that uses **RFID sensing (ESP32 + MFRC522)**, **Web Bluetooth Low Energy (BLE)**, and a **Fullstack Web Application** to detect packed items in real-time and alert you whenever essential items are missing before you leave.
+**BeePack is a mobile app (Android & iOS) with a smart bag.** RFID tags on your belongings, an ESP32 with an RC522 reader inside the bag and a reed switch at its opening tell the app what's in the bag. When the bag closes it checks itself: if something you need today is missing, or the bag is opened while guard mode is on, your phone gets a notification.
+
+Team project for the BACSE291 Innovative Design Project course, VIT Vellore (Project ID 22546IDP02). Domain: IoT, RFID, embedded systems, mobile & web development.
+
+**Features:** Google sign-in · items linked to RFID tags (pair by tapping the tag on the reader) · live inventory (in bag / missing) · open/closed bag status · guard (security) mode · missing-item and security alerts by phone notification and email · bag days & reminders · event history · several bags per account · works on the website too.
+
+---
+
+## 🧰 Tech Stack
+
+| Layer | Technology |
+|:---|:---|
+| **Mobile app** | [Capacitor 8](https://capacitorjs.com) (Android & iOS), one codebase with the website. Plugins: Push Notifications, Splash Screen, Status Bar, [@capgo/capacitor-social-login](https://github.com/Cap-go/capacitor-social-login) (native Google sign-in) |
+| **Frontend (UI)** | HTML5, CSS3 (custom design system, dark theme, phone-first layouts), vanilla JavaScript (no framework), Canvas animations; Google Identity Services (web sign-in); Web Bluetooth (BLE demo) |
+| **Backend (API)** | Node.js 20+, Express 4 REST API, `jose` (JWT: Google token checks, Firebase auth), Nodemailer (SMTP email) |
+| **Database** | PostgreSQL on [Neon](https://neon.com) (serverless Postgres, cloud) via `pg` (node-postgres); [PGlite](https://pglite.dev) (Postgres in WebAssembly) for local development and tests; JSONB records with unique indexes and foreign keys |
+| **Authentication** | Google Sign-In (OAuth 2.0 / OpenID Connect ID tokens, verified on the server), hashed session tokens, per-bag device keys for the ESP32 |
+| **Notifications** | Firebase Cloud Messaging (HTTP v1) for phone notifications, email over SMTP |
+| **Hardware** | ESP32 dev board (Wi-Fi), RC522 / MFRC522 13.56 MHz RFID reader (SPI), passive RFID tags, reed switch + magnet, 3.7 V Li-Po + TP4056 charger |
+| **Firmware** | C++ on the Arduino framework (arduino-esp32), MFRC522 and ArduinoJson libraries, Wi-Fi + HTTP (JSON) to the API, flash storage (Preferences); built with Arduino CLI / PlatformIO |
+| **Cloud & tools** | Neon CLI (`neon.ts`), Firebase, Google Cloud (OAuth clients), Git & GitHub, npm, Android Studio (Gradle), Xcode (Swift Package Manager) |
+| **Testing** | 8 automated Node.js test suites (285 checks) against a throwaway database: API, multi-user isolation, security, Google sign-in, guard mode & notifications, tag pairing, email |
+
+```
+ Phone app / website  ──HTTPS──►  Node.js + Express API  ──►  PostgreSQL (Neon)
+ (Capacitor, JS)                  │        ▲                   
+                                  │        └── ESP32 in the bag (Wi-Fi, device key)
+                                  ├──► Firebase Cloud Messaging ──► phone notifications
+                                  └──► SMTP ──► email alerts
+```
 
 ---
 
@@ -8,12 +37,14 @@ An intelligent, IoT-enabled backpack system that uses **RFID sensing (ESP32 + MF
 
 ```
 BeePack/
-├── frontend/         # Modern web UI, interactive bag dashboard, 3D/canvas simulator, BLE connector
-├── backend/          # Node.js/Express REST API, Google sign-in, packing check engine
-├── esp32/            # ESP32 C++ firmware (Arduino/PlatformIO), MFRC522 SPI RFID reader & BLE server
-├── database/         # PostgreSQL database layer, schema, seed data and JSON importer
-├── package.json      # Root NPM script runner and dependencies
-└── README.md         # Project documentation & setup guide
+├── frontend/         # The app's UI (shared by the phone app and the website)
+├── android/, ios/    # Native Android and iOS projects (Capacitor)
+├── backend/          # Node.js/Express API: sign-in, bag checks, guard mode, notifications
+├── database/         # PostgreSQL layer, schema, seed data, import/copy/view tools
+├── esp32/            # ESP32 firmware (bag sensor + RFID) and wiring guide
+├── scripts/          # Build check, Firebase check
+├── neon.ts           # Neon project configuration
+└── package.json      # npm scripts and dependencies
 ```
 
 ---
@@ -208,9 +239,11 @@ PostgreSQL data layer:
 | **SCK** | GPIO 18 | SPI Clock |
 | **MOSI** | GPIO 23 | SPI Master Out Slave In |
 | **MISO** | GPIO 19 | SPI Master In Slave Out |
-| **REED SWITCH** | GPIO 4 | Zipper open/close sensor (to GND) |
-| **BUZZER** | GPIO 26 | Audio beep on item scan |
-| **RGB LED** | GPIO 27 / 14 / 12 | Red / Green / Blue status |
+| **REED SWITCH (DO)** | GPIO 27 | Bag open/close sensor (closed = LOW) |
+| **STATUS LED** | GPIO 2 | On-board LED: long blink = all present, fast = missing, rapid = security alert |
+| **SCAN BUTTON** | GPIO 0 | The board's BOOT button |
+
+Full guide: [esp32/WIRING.md](esp32/WIRING.md).
 
 ---
 
