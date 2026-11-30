@@ -49,6 +49,15 @@ BeePack/
 
 ---
 
+## 📱 Install the Android app
+
+GitHub builds the app: **[download BeePack.apk](../../releases/download/android-latest/BeePack.apk)** (latest test build) on your Android phone, open it, and allow your browser to install apps when asked.
+
+- To make a new build: **Actions → Build Android APK → Run workflow**. Enter your BeePack server's address (e.g. `http://192.168.1.10:3000`) to build it into the app, or leave it empty and set it in the app under **Settings → Device & server**. It also rebuilds when the app changes on `main`.
+- The phone must be able to reach the server: while it runs on a laptop, put both on the same Wi-Fi (a phone hotspot works; some campus networks block devices from reaching each other).
+
+---
+
 ## 🚀 Quick Start
 
 ### 1. Prerequisites
