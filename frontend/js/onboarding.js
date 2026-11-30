@@ -6,6 +6,12 @@
 class OnboardingManager {
   constructor() {
     this.container = null;
+    this.reset();
+  }
+
+  // Fresh answers for a new account (so one account never sees another's)
+  reset() {
+    this.ownerId = null;
     this.currentStep = 1;
     this.userType = null;
     this.schedule = {
@@ -83,6 +89,12 @@ class OnboardingManager {
   }
 
   open(initialStep = 1) {
+    const user = window.authManager && window.authManager.user;
+    const userId = user ? user.id : null;
+    if (this.ownerId !== userId) {
+      this.reset();
+      this.ownerId = userId;
+    }
     if (!this.container) this.createDomStructure();
     this.container.classList.add('open');
     this.goToStep(initialStep);
@@ -93,6 +105,7 @@ class OnboardingManager {
   }
 
   goToStep(stepNumber) {
+    if (this.container) this.container.scrollTop = 0;
     this.currentStep = stepNumber;
     this.updateStepperUI();
     this.renderCurrentStep();
@@ -168,7 +181,7 @@ class OnboardingManager {
 
         <div class="step-actions">
           <button class="btn-primary w-full" id="btnStep1Next">
-            <span>Continue to Profile Setup</span>
+            <span>Continue</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -250,7 +263,7 @@ class OnboardingManager {
         <div class="step-actions dual">
           <button class="btn-secondary" id="btnStep2Back">← Back</button>
           <button class="btn-primary" id="btnStep2Next" ${!this.userType ? 'disabled' : ''}>
-            <span>Continue to Schedule</span>
+            <span>Continue</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -374,7 +387,7 @@ class OnboardingManager {
         <div class="step-actions dual">
           <button class="btn-secondary" id="btnStep3Back">← Back</button>
           <button class="btn-primary" id="btnStep3Next">
-            <span>Continue to Bag Setup</span>
+            <span>Continue</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -435,21 +448,13 @@ class OnboardingManager {
             <input type="text" id="inputBagName" class="styled-text-input" value="${AuthManager.esc(this.bag.name)}" placeholder="e.g. My Office Bag or College Backpack">
           </div>
 
-          <div class="hardware-link-badge">
-            <div class="hw-icon-pulse">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.5" fill="var(--accent-cyan)"/></svg>
-            </div>
-            <div class="hw-text">
-              <div class="hw-title">RC522 RFID Interrogator & ESP32 Microcontroller</div>
-              <div class="hw-sub">Hardware linked: Ready to register physical RFID tag tokens.</div>
-            </div>
-          </div>
+          <p class="onboarding-note">You'll connect your bag's BeePack device later, in Settings → Device &amp; server.</p>
         </div>
 
         <div class="step-actions dual">
           <button class="btn-secondary" id="btnStep4Back">← Back</button>
           <button class="btn-primary" id="btnStep4Next">
-            <span>Continue to RFID Registration</span>
+            <span>Continue</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -462,14 +467,11 @@ class OnboardingManager {
       this.bag.name = bagName.trim();
 
       if (window.authManager && window.authManager.token) {
-        const res = await fetch('/api/onboarding/bag', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${window.authManager.token}`
-          },
-          body: JSON.stringify({ name: this.bag.name })
-        });
+        const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${window.authManager.token}` };
+        // Coming back to this step: rename the bag we already created
+        const res = this.bag.id
+          ? await fetch(`/api/user/bags/${encodeURIComponent(this.bag.id)}`, { method: 'PUT', headers, body: JSON.stringify({ name: this.bag.name }) })
+          : await fetch('/api/onboarding/bag', { method: 'POST', headers, body: JSON.stringify({ name: this.bag.name }) });
         const data = await res.json();
         if (data.bag) this.bag.id = data.bag.id;
       }
@@ -485,14 +487,14 @@ class OnboardingManager {
         <div class="step-header">
           <span class="step-badge">STEP 5 OF 6</span>
           <h2 class="step-title">Register your belongings</h2>
-          <p class="step-subtitle">Pair each essential item with its 13.56 MHz RFID tag. Bring the tag physically near your RC522 reader to scan.</p>
+          <p class="step-subtitle">Add the things you carry in this bag, then pair each one with the tag you stuck on it.</p>
         </div>
 
         <!-- Touch-to-register simulator banner -->
         <div class="rfid-touch-simulator-box">
           <div class="sim-header">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.5" fill="var(--accent-cyan)"/></svg>
-            <span class="sim-title">RC522 Antenna Surface (Touch / Proximity Zone)</span>
+            <span class="sim-title">How pairing works</span>
           </div>
           <p class="sim-desc">Tap <strong>Pair Tag</strong>, hold the item's tag against the bag's reader and press the bag's scan button. Items you skip keep a demo tag; you can pair them later in Settings.</p>
         </div>
@@ -523,7 +525,7 @@ class OnboardingManager {
         <div class="step-actions dual">
           <button class="btn-secondary" id="btnStep5Back">← Back</button>
           <button class="btn-primary" id="btnStep5Next">
-            <span>Finalize & Preview Bag</span>
+            <span>Continue</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -630,7 +632,9 @@ class OnboardingManager {
           </div>
           <span class="step-badge">SETUP COMPLETE</span>
           <h2 class="step-title">Your BeePack is Ready</h2>
-          <p class="step-subtitle">All essentials are registered with their unique RFID tags. Starting today, your bag will warn you before you leave anything behind.</p>
+          <p class="step-subtitle">${this.items.every(i => i.rfidPairedAt)
+            ? 'Your items are paired. Starting today, your bag will warn you before you leave anything behind.'
+            : "Next, pair each item's tag (in Settings → Bags & items). Then your bag will warn you before you leave anything behind."}</p>
         </div>
 
         <div class="summary-card-grid">
@@ -647,14 +651,14 @@ class OnboardingManager {
             <span class="summary-val">${AuthManager.esc(this.bag.name)}</span>
           </div>
           <div class="summary-item">
-            <span class="summary-label">Tracked Belongings</span>
-            <span class="summary-val">${this.items.length} Registered RFID items</span>
+            <span class="summary-label">Items</span>
+            <span class="summary-val">${this.items.length} ${this.items.length === 1 ? 'item' : 'items'} · ${this.items.filter(i => i.rfidPairedAt).length} with a tag</span>
           </div>
         </div>
 
         <div class="step-actions">
           <button class="btn-primary w-full" id="btnFinishOnboarding">
-            <span>Open My Dashboard</span>
+            <span>Open my dashboard</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>

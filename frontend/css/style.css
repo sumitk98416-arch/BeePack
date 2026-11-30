@@ -5157,3 +5157,362 @@ body.app-mode .navbar {
 @media (max-width: 600px) {
   .st-key-row { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
 }
+
+/* ==========================================================================
+   APP SHELL (phones and the mobile app) + WELCOME SCREEN (aw-*)
+   ========================================================================== */
+html.app-shell,
+html.app-shell body {
+  overscroll-behavior: none;              /* no rubber-band bounce */
+}
+
+body.app-shell {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The welcome screen has its own top bar; the website nav is for desktop */
+body.app-shell:not(.app-mode) .navbar,
+body.app-shell:not(.app-mode) .mobile-nav-drawer,
+body.app-shell .ambient-canvas,
+body.app-shell .ambient-spotlight {
+  display: none !important;
+}
+
+.app-welcome {
+  position: relative;
+  z-index: 10;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: calc(env(safe-area-inset-top) + 0.5rem) 1.25rem calc(env(safe-area-inset-bottom) + 1.25rem);
+  background:
+    radial-gradient(120% 55% at 50% 28%, rgba(0, 229, 255, 0.10), transparent 62%),
+    #000000;
+  overflow: hidden;
+}
+
+.app-welcome[hidden] { display: none; }
+
+.aw-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  flex-shrink: 0;
+}
+
+.aw-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+
+.aw-signin {
+  min-height: 44px;
+  padding: 0 0.5rem;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.aw-visual {
+  flex: 1 1 auto;
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.aw-visual .aw-hero {
+  height: min(42vh, 330px);
+  width: 100%;
+  overflow: hidden;
+}
+
+.aw-visual .hero-backpack-3d { width: 168px; height: 220px; }
+.aw-visual .hero-radar-waves { width: 280px; height: 280px; }
+.aw-visual .floating-item-chip { font-size: 0.75rem; padding: 0.35rem 0.65rem; }
+.aw-visual .chip-wallet  { top: 8%;  left: 2%; }
+.aw-visual .chip-keys    { top: 14%; right: 2%; }
+.aw-visual .chip-id      { bottom: 16%; left: 0%; }
+.aw-visual .chip-charger { bottom: 8%;  right: 0%; }
+
+.aw-slides {
+  display: flex;
+  flex-shrink: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  margin: 0 -1.25rem;
+}
+
+.aw-slides::-webkit-scrollbar { display: none; }
+
+.aw-slide {
+  flex: 0 0 100%;
+  scroll-snap-align: center;
+  padding: 0 1.75rem;
+  text-align: center;
+}
+
+.aw-slide h1,
+.aw-slide h2 {
+  font-size: clamp(1.55rem, 7vw, 2rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: #FFFFFF;
+}
+
+.aw-slide p {
+  margin: 0.65rem auto 0;
+  max-width: 32ch;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.aw-dots {
+  display: flex;
+  justify-content: center;
+  gap: 0.15rem;
+  margin: 0.9rem 0 1.1rem;
+  flex-shrink: 0;
+}
+
+/* 24px tap target, small visible dot */
+.aw-dot {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: none;
+  position: relative;
+  cursor: pointer;
+}
+
+.aw-dot::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 255, 255, 0.28);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.aw-dot.active::before {
+  width: 20px;
+  background: var(--accent-cyan);
+}
+
+.aw-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  flex-shrink: 0;
+}
+
+.aw-cta {
+  width: 100%;
+  min-height: 54px;
+  justify-content: center;
+  font-size: 1.05rem;
+}
+
+.aw-secondary {
+  min-height: 52px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-medium);
+  background: rgba(255, 255, 255, 0.03);
+  color: #FFFFFF;
+  font-family: var(--font-sans);
+  font-size: 0.98rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.aw-secondary:active,
+.aw-cta:active { transform: scale(0.985); }
+
+@media (prefers-reduced-motion: reduce) {
+  .aw-dot::before { transition: none; }
+}
+
+/* ==========================================================================
+   SIGN-IN SHEET
+   ========================================================================== */
+.auth-submit {
+  width: 100%;
+  min-height: 52px;
+  justify-content: center;
+  margin-top: 0.5rem;
+  font-size: 1rem;
+}
+
+.auth-optional {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.sheet-handle { display: none; }
+
+@media (max-width: 600px) {
+  /* Phones: the sign-in form slides up from the bottom like a native sheet */
+  .auth-modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .auth-modal-card.auth-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 24px 24px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 0.75rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
+    animation: sheet-up 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .sheet-handle {
+    display: block;
+    width: 40px;
+    height: 5px;
+    border-radius: 3px;
+    margin: 0 auto 1rem;
+    background: rgba(255, 255, 255, 0.22);
+  }
+
+  .auth-sheet .auth-modal-close { top: 1rem; right: 1rem; }
+  .auth-sheet .auth-modal-title { font-size: 1.5rem; padding-right: 2.5rem; }
+  .auth-sheet .auth-modal-desc { margin-bottom: 1.5rem; }
+  .auth-sheet .auth-input { min-height: 50px; font-size: 16px; } /* 16px stops iOS zooming into the field */
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-modal-card.auth-sheet { animation: none; }
+}
+
+/* ==========================================================================
+   ONBOARDING ON PHONES
+   ========================================================================== */
+.onboarding-note {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+@media (max-width: 600px) {
+  .onboarding-overlay {
+    padding: 0;
+  }
+
+  .onboarding-card {
+    min-height: 100vh;
+    min-height: 100dvh;
+    max-width: none;
+    border-radius: 0;
+    border: none;
+    padding: calc(env(safe-area-inset-top) + 1rem) 1.25rem 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .onboarding-body,
+  .onboarding-body > .onboarding-step-view {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Progress: numbered dots only, no labels */
+  .onboarding-stepper { padding-bottom: 1rem; gap: 0.25rem; }
+  .onboarding-stepper .step-label { display: none; }
+  .onboarding-stepper .stepper-item { gap: 0; }
+  .onboarding-stepper .stepper-connector { min-width: 8px; }
+
+  .step-title { font-size: 1.6rem; line-height: 1.2; }
+
+  /* Who are you: a 2x2 grid that fits on one screen */
+  .user-types-grid { grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .user-type-card { padding: 1rem; }
+  .user-type-desc { display: none; }
+
+  /* Step 5: the item name gets a full row */
+  .rfid-item-card { flex-wrap: wrap; gap: 0.6rem; padding: 0.85rem 1rem; }
+  .rfid-item-left { width: 100%; flex: 1 1 100%; }
+  .item-name-input { width: 100%; min-width: 0; flex: 1; }
+  .rfid-item-right { width: 100%; justify-content: space-between; }
+
+  /* Back / Continue stay at the bottom, above the home bar */
+  .step-actions {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: 1rem 0 calc(1rem + env(safe-area-inset-bottom));
+    background: linear-gradient(to bottom, rgba(10, 10, 10, 0), #0A0A0A 30%);
+    gap: 0.75rem;
+    z-index: 5;
+  }
+
+  .step-actions .btn-primary { flex: 1; justify-content: center; min-height: 52px; }
+  .step-actions .btn-secondary { flex: 0 0 auto; min-height: 52px; }
+  .step-actions:not(.dual) .btn-primary { width: 100%; }
+
+  /* 16px text in inputs stops iOS from zooming in on focus */
+  .styled-text-input,
+  .item-name-input,
+  .styled-time-input,
+  .db-input,
+  .db-select,
+  .auth-input {
+    font-size: 16px;
+  }
+}
+
+/* Centered overlays: center with auto margins, so content taller than the
+   screen starts at the top (scrollable) instead of overflowing above it. */
+.onboarding-overlay,
+.onboarding-overlay.open,
+.auth-modal-overlay,
+.auth-modal-overlay.open {
+  align-items: flex-start;
+  overflow-y: auto;
+}
+
+.onboarding-card,
+.auth-modal-card {
+  margin: auto;
+}
+
+@media (max-width: 600px) {
+  .onboarding-card { margin: 0; }
+  .auth-modal-card.auth-sheet { margin: auto 0 0; } /* sheet sits at the bottom */
+}
+
+/* Inside the app there's no website menu, so the name fits next to the logo */
+@media (max-width: 380px) {
+  body.app-mode .nav-logo > span:not(.rfid-pulse-icon) { display: inline; }
+}

@@ -15,6 +15,7 @@ class AppViewManager {
     this.landingView = document.getElementById('landingPageView');
     this.dashboardView = document.getElementById('userDashboardView');
     this.settingsView = document.getElementById('userSettingsView');
+    this.showLandingSurface();
 
     // Handle hash-based navigation if present
     window.addEventListener('hashchange', () => this.handleHashRoute());
@@ -98,11 +99,19 @@ class AppViewManager {
     });
   }
 
+  // The signed-out home: the app welcome screen on phones, the website otherwise
+  showLandingSurface() {
+    const onLanding = this.currentView === 'landing';
+    const shell = !!(window.appWelcome && window.appWelcome.enabled);
+    if (this.landingView) this.landingView.style.display = onLanding && !shell ? 'block' : 'none';
+    if (window.appWelcome) window.appWelcome.setVisible(onLanding && shell);
+  }
+
   switchView(viewName, targetSelector = null) {
     this.currentView = viewName;
 
     // Toggle DOM views
-    if (this.landingView) this.landingView.style.display = viewName === 'landing' ? 'block' : 'none';
+    this.showLandingSurface();
     if (this.dashboardView) this.dashboardView.style.display = viewName === 'dashboard' ? 'block' : 'none';
     if (this.settingsView) this.settingsView.style.display = viewName === 'settings' ? 'block' : 'none';
 

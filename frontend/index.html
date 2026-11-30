@@ -902,6 +902,50 @@
   </div> <!-- /#landingPageView -->
 
   <!-- App View 2: User Dashboard View -->
+  <!-- App welcome: the signed-out home screen on phones and in the mobile app -->
+  <section id="appWelcome" class="app-welcome" aria-label="Welcome to BeePack" hidden>
+    <header class="aw-top">
+      <div class="aw-brand">
+        <span class="rfid-pulse-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 10a12 12 0 0 1 16 0"/>
+            <path d="M7 14a7 7 0 0 1 10 0"/>
+            <circle cx="12" cy="18" r="1.5" fill="var(--accent-cyan)"/>
+          </svg>
+        </span>
+        <span>BeePack</span>
+      </div>
+      <button type="button" class="aw-signin" data-auth-open>Sign in</button>
+    </header>
+
+    <div class="aw-visual" id="appWelcomeVisual" aria-hidden="true"></div>
+
+    <div class="aw-slides" id="appWelcomeSlides" aria-roledescription="carousel">
+      <article class="aw-slide" aria-label="1 of 3">
+        <h1>Never leave without what matters.</h1>
+        <p>BeePack checks your bag and warns you before you walk out without something.</p>
+      </article>
+      <article class="aw-slide" aria-label="2 of 3">
+        <h2>Tag your essentials</h2>
+        <p>Stick a small tag on your wallet, keys, charger and ID. The tags need no batteries.</p>
+      </article>
+      <article class="aw-slide" aria-label="3 of 3">
+        <h2>Zip up. It checks.</h2>
+        <p>Every time you close your bag, it scans for everything you tagged and alerts you if something's missing.</p>
+      </article>
+    </div>
+    <div class="aw-dots" id="appWelcomeDots">
+      <button type="button" class="aw-dot active" aria-label="Slide 1"></button>
+      <button type="button" class="aw-dot" aria-label="Slide 2"></button>
+      <button type="button" class="aw-dot" aria-label="Slide 3"></button>
+    </div>
+
+    <div class="aw-actions">
+      <button type="button" class="btn-primary aw-cta" data-auth-open>Get started</button>
+      <button type="button" class="aw-secondary" data-auth-open>I already have an account</button>
+    </div>
+  </section>
+
   <div id="userDashboardView" class="app-view-container" style="display: none;"></div>
 
   <!-- App View 3: Bag & User Settings View -->
@@ -922,6 +966,7 @@
   <script src="js/onboarding.js"></script>
   <script src="js/dashboard.js"></script>
   <script src="js/settings.js"></script>
+  <script src="js/app-welcome.js"></script>
   <script src="js/view-manager.js"></script>
   <script src="js/app.js"></script>
 </body>

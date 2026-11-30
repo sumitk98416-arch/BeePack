@@ -350,8 +350,8 @@ class FlowingMeshBackground {
   }
 
   animate() {
-    // The canvas is hidden in the app views; don't spend CPU/battery drawing it
-    if (document.body.classList.contains('app-mode')) {
+    // The canvas is hidden in the app views and on phones; don't spend battery drawing it
+    if (document.body.classList.contains('app-mode') || document.body.classList.contains('app-shell')) {
       setTimeout(() => requestAnimationFrame(() => this.animate()), 500);
       return;
     }
