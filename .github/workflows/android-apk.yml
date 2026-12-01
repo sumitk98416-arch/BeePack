@@ -67,6 +67,22 @@ jobs:
       - name: Copy the app into the Android project
         run: npx cap sync android
 
+      # Sign every build with the same key (repository secret
+      # ANDROID_DEBUG_KEYSTORE = base64 of a debug keystore), so a new build
+      # installs over the old app. Without it, each build gets a new key and
+      # the old app has to be uninstalled first.
+      - name: Use the fixed signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No ANDROID_DEBUG_KEYSTORE secret: this build gets a new signing key."
+            exit 0
+          fi
+          mkdir -p "$HOME/.android"
+          echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          echo "Signing with the fixed BeePack debug key."
+
       - name: Build the APK
         working-directory: android
         run: |

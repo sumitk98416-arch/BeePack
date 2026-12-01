@@ -19,13 +19,15 @@
  *  7. LED feedback: one long blink = all items present, fast blinks = items
  *     missing, rapid blinks = security alert.
  *  8. Serial commands: s = scan now, g = toggle guard mode, l = list items
- *     (plus WIFI:, SERVER:, KEY:, STATUS, RESET_WIFI for setup).
+ *     (plus WIFI:, SERVER:, LINK:, KEY:, STATUS, RESET_WIFI for setup).
  *  9. Event output: every event is printed as one JSON line:
  *     EVENT:{"type":"missing_items|all_present|bag_opened|bag_closed|security_alert|guard_mode","detail":"...","ms":123}
  *
  * Server: POST /api/bag/event, POST /api/hardware/scan, GET /api/device/status,
- * POST /api/device/guard, all with the bag's device key (X-Device-Key; copy it
- * from the app: Settings > Device & server > Bag devices).
+ * POST /api/device/guard, all with the bag's device key (X-Device-Key).
+ * Connecting the bag: in the app, Settings > Device & server > Bag devices >
+ * Get code, then type the code on the bag's setup page (Wi-Fi "BeePack-Setup")
+ * or send LINK:<code> over USB. The bag swaps the code for its device key.
  *
  * Wiring (see esp32/WIRING.md)
  *   RC522: SDA->GPIO5, SCK->18, MOSI->23, MISO->19, RST->22, 3.3V, GND
@@ -80,6 +82,9 @@ bool apModeActive = false;
 bool isScanning = false;
 bool guardMode = false;
 bool guardSyncPending = false; // guard changed on the bag while offline
+String pendingLinkCode = "";   // code to swap for the device key once online
+unsigned long lastWifiRetry = 0;
+const unsigned long WIFI_RETRY_MS = 60000; // while the setup portal is open
 
 struct Item { String uid; String name; };
 Item items[MAX_ITEMS];
@@ -112,6 +117,8 @@ void reportScan();
 void reportOffline();
 void syncDeviceState();
 void setGuard(bool on, bool fromDevice);
+bool linkDevice(const String& code);
+void retryWifiInBackground();
 void listItems();
 void emitEvent(const char* type, const String& detail);
 String itemName(const String& uid);
@@ -166,12 +173,15 @@ void setup() {
   reedCandidateSince = millis();
   Serial.printf(">> Bag is %s\n", bagState ? "CLOSED" : "OPEN");
 
-  Serial.println(">> Commands: s = scan, g = guard mode on/off, l = list items | WIFI:<ssid>|<pass> SERVER:<url> KEY:<key> STATUS RESET_WIFI");
+  Serial.println(">> Commands: s = scan, g = guard mode on/off, l = list items | WIFI:<ssid>|<pass> SERVER:<url> LINK:<code> KEY:<key> STATUS RESET_WIFI");
   ledBlink(2, 80, 80);
 }
 
 void loop() {
-  if (apModeActive) setupServer.handleClient();
+  if (apModeActive) {
+    setupServer.handleClient();
+    retryWifiInBackground();
+  }
 
   while (Serial.available()) {
     char c = (char)Serial.read();
@@ -420,7 +430,9 @@ void setGuard(bool on, bool fromDevice) {
 // Ask the server for this bag's name, items and guard mode (and send a guard
 // change made while offline)
 void syncDeviceState() {
-  if (deviceKey.length() == 0 || WiFi.status() != WL_CONNECTED) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (pendingLinkCode.length()) linkDevice(pendingLinkCode);
+  if (deviceKey.length() == 0) return;
   if (guardSyncPending) {
     StaticJsonDocument<64> doc;
     doc["guardMode"] = guardMode;
@@ -440,6 +452,59 @@ void syncDeviceState() {
   }
   readItemList(reply["registered"].as<JsonArrayConst>());
   Serial.printf(">> Bag \"%s\": %d item(s), guard mode %s\n", bagName.c_str(), itemCount, guardMode ? "ON" : "off");
+}
+
+// Swap a code from the app (Settings > Device & server > Bag devices > Get code)
+// for this bag's device key. Kept and retried if the bag isn't online yet.
+bool linkDevice(const String& rawCode) {
+  String code = rawCode;
+  code.trim();
+  code.toUpperCase();
+  if (code.length() == 0) return false;
+  if (WiFi.status() != WL_CONNECTED) {
+    pendingLinkCode = code;
+    Serial.println(">> Code saved: the bag will connect to your account once it's online.");
+    return false;
+  }
+  StaticJsonDocument<96> doc;
+  doc["code"] = code;
+  String payload, response;
+  serializeJson(doc, payload);
+  int code200 = httpPost("/api/device/link", payload, response);
+  StaticJsonDocument<512> reply;
+  deserializeJson(reply, response);
+  if (code200 == 200 && reply["deviceKey"].is<const char*>()) {
+    saveDeviceKey(reply["deviceKey"].as<const char*>());
+    pendingLinkCode = "";
+    bagName = (const char*)(reply["bag"]["name"] | "");
+    Serial.printf(">> Connected to your BeePack account: bag \"%s\"\n", bagName.c_str());
+    ledBlink(3, 120, 120);
+    return true;
+  }
+  if (code200 > 0) pendingLinkCode = ""; // the server answered: the code is wrong or expired
+  Serial.printf("!! Couldn't connect with that code: %s\n", (const char*)(reply["error"] | "check the code and the server address"));
+  return false;
+}
+
+// While the setup portal is open, keep trying the saved Wi-Fi (e.g. the
+// hotspot was off when the bag started). Once connected, close the portal.
+void retryWifiInBackground() {
+  if (wifiSsid.length() == 0) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.printf(">> Wi-Fi connected (%s): closing the setup portal\n", WiFi.localIP().toString().c_str());
+    apModeActive = false;
+    setupServer.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    digitalWrite(STATUS_LED_PIN, LOW);
+    syncDeviceState();
+    return;
+  }
+  if (millis() - lastWifiRetry >= WIFI_RETRY_MS) {
+    lastWifiRetry = millis();
+    Serial.printf(">> Trying Wi-Fi '%s' again...\n", wifiSsid.c_str());
+    WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  }
 }
 
 void readItemList(JsonArrayConst list) {
@@ -547,6 +612,9 @@ void handleSerialCommand(String cmd) {
     saveServerUrl(cmd.substring(7));
     Serial.printf(">> Saved server: %s\n", serverUrl.c_str());
     syncDeviceState();
+  } else if (cmd.startsWith("LINK:")) {
+    linkDevice(cmd.substring(5));
+    syncDeviceState();
   } else if (cmd.startsWith("KEY:")) {
     saveDeviceKey(cmd.substring(4));
     Serial.printf(">> Saved device key (%d chars).\n", deviceKey.length());
@@ -567,7 +635,7 @@ void handleSerialCommand(String cmd) {
                   WiFi.localIP().toString().c_str(), serverUrl.c_str(), deviceKey.length() ? "set" : "MISSING", v,
                   bagState == 1 ? "CLOSED" : bagState == 0 ? "OPEN" : "?", guardMode ? "ON" : "off", itemCount);
   } else {
-    Serial.println("!! Unknown command. s = scan, g = guard mode, l = list items, STATUS, WIFI:<ssid>|<pass>, SERVER:<url>, KEY:<key>, RESET_WIFI");
+    Serial.println("!! Unknown command. s = scan, g = guard mode, l = list items, STATUS, WIFI:<ssid>|<pass>, SERVER:<url>, LINK:<code from the app>, KEY:<key>, RESET_WIFI");
   }
 }
 
@@ -730,7 +798,7 @@ void handlePortalRoot() {
                 "<label>Wi-Fi name (2.4 GHz)</label><input id='ssid' name='ssid' value='" + htmlEscape(wifiSsid) + "' required>"
                 "<label>Wi-Fi password</label><input name='pass' type='password' placeholder='" + String(wifiPass.length() ? "Saved. Leave empty to keep it" : "") + "'>"
                 "<label>BeePack server</label><input name='server' value='" + htmlEscape(serverUrl) + "' required>"
-                "<label>Device key (app: Settings &gt; Device &amp; server)</label><input name='devkey' placeholder='" + String(deviceKey.length() ? "Saved. Leave empty to keep it" : "dk_...") + "' autocomplete='off'>"
+                "<label>Device code (app: Settings &gt; Device &amp; server &gt; Get code)</label><input name='devkey' placeholder='" + String(deviceKey.length() ? "Connected. Leave empty to keep it" : "e.g. K7QX-M2PA") + "' autocomplete='off' autocapitalize='characters'>"
                 "<button type='submit'>Save &amp; connect</button></form></div></body></html>";
   setupServer.send(200, "text/html", html);
 }
@@ -746,7 +814,9 @@ void handlePortalSave() {
   key.trim();
   if (ssid.length() > 0) saveWifiConfig(ssid, pass.length() ? pass : (ssid == wifiSsid ? wifiPass : pass));
   if (srv.length() > 0) saveServerUrl(srv);
-  if (key.length() > 0) saveDeviceKey(key);
+  // A device key (dk_...) is saved as is; anything else is a code from the app
+  if (key.startsWith("dk_")) saveDeviceKey(key);
+  else if (key.length() > 0) pendingLinkCode = key;
 
   setupServer.send(200, "text/html",
     "<html><body style='font-family:sans-serif;background:#080B10;color:#FFF;padding:32px;text-align:center;'>"

@@ -87,12 +87,15 @@ class SettingsManager {
     if (!this.container) this.container = document.getElementById('userSettingsView');
     if (!window.authManager || !window.authManager.token) return;
     try {
-      const [sch, bags, items, notif] = await Promise.all([
+      const [sch, bags, items, notif, connect] = await Promise.all([
         this.api('/api/user/schedule'),
         this.api('/api/user/bags'),
         this.api('/api/user/items'),
-        this.api('/api/notifications/settings')
+        this.api('/api/notifications/settings'),
+        this.api('/api/connect-info').catch(() => ({}))
       ]);
+      // The address the phone and the bag should use (the website itself may be on localhost)
+      this.phoneAddresses = connect && connect.success ? (connect.addresses || []) : [];
       if (sch.success) this.schedule = sch.schedule;
       if (bags.success) this.bags = bags.bags || [];
       if (items.success) this.items = items.items || [];
@@ -277,25 +280,48 @@ class SettingsManager {
   renderDeviceKeys() {
     const e = SettingsManager.esc;
     const withKeys = this.bags.filter(b => b.deviceKey);
+    const codes = this.linkCodes || {};
     return `
       <section class="db-card st-card">
-        <div class="st-card-head"><h2>Bag devices</h2><p>Each bag's BeePack device needs its bag's key. Enter it on the device's setup page (join the <strong>BeePack-Setup</strong> Wi-Fi) or send <code>KEY:&lt;key&gt;</code> to it over USB.</p></div>
-        ${withKeys.length === 0 ? `<p class="db-empty">${this.bags.length ? 'Device keys come from the BeePack server. Connect to it above to get them.' : 'Create a bag first.'}</p>` : `
+        <div class="st-card-head"><h2>Bag devices</h2><p>Connect each bag's BeePack device (ESP32) to your account. Tap <strong>Get code</strong>, then type the code on the device's setup page (join the <strong>BeePack-Setup</strong> Wi-Fi), or send <code>LINK:&lt;code&gt;</code> to it over USB.</p></div>
+        ${withKeys.length === 0 ? `<p class="db-empty">${this.bags.length ? 'Connect the app to the BeePack server above first.' : 'Create a bag first.'}</p>` : `
           <ul class="st-keys">
-            ${withKeys.map(b => `
+            ${withKeys.map(b => {
+              const code = codes[b.id] && new Date(codes[b.id].expiresAt) > new Date() ? codes[b.id] : null;
+              return `
               <li class="st-key-row">
                 <div class="st-key-main">
                   <span class="st-item-name">${e(b.name)}</span>
-                  <code class="st-key" data-key="${e(b.deviceKey)}" data-shown="false">${e(b.deviceKey.slice(0, 7))}••••••••••••</code>
+                  ${code ? `
+                    <span class="st-link-code" aria-label="Device code">${e(code.code)}</span>
+                    <span class="st-hint">Valid until ${e(new Date(code.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}, works once.</span>`
+                  : `<span class="st-hint">${b.deviceLinkedAt ? 'A device is connected.' : 'No device connected yet.'}</span>`}
                 </div>
                 <div class="st-item-actions">
-                  <button class="st-text-btn" data-key-show>Show</button>
-                  <button class="st-text-btn" data-key-copy="${e(b.deviceKey)}">Copy</button>
-                  <button class="st-text-btn st-danger-link" data-key-regen="${e(b.id)}">New key</button>
+                  <button class="btn-secondary st-small-btn" data-link-code="${e(b.id)}">${code ? 'New code' : 'Get code'}</button>
                 </div>
-              </li>`).join('')}
+              </li>`;
+            }).join('')}
           </ul>
-          <p class="st-hint">Getting a new key disconnects the device until you enter the new one on it.</p>`}
+          <details class="st-advanced">
+            <summary>Device keys (advanced)</summary>
+            <p class="st-hint">The code above gives the device this key automatically. You can also enter the key yourself (<code>KEY:&lt;key&gt;</code> over USB).</p>
+            <ul class="st-keys">
+              ${withKeys.map(b => `
+                <li class="st-key-row">
+                  <div class="st-key-main">
+                    <span class="st-item-name">${e(b.name)}</span>
+                    <code class="st-key" data-key="${e(b.deviceKey)}" data-shown="false">${e(b.deviceKey.slice(0, 7))}••••••••••••</code>
+                  </div>
+                  <div class="st-item-actions">
+                    <button class="st-text-btn" data-key-show>Show</button>
+                    <button class="st-text-btn" data-key-copy="${e(b.deviceKey)}">Copy</button>
+                    <button class="st-text-btn st-danger-link" data-key-regen="${e(b.id)}">New key</button>
+                  </div>
+                </li>`).join('')}
+            </ul>
+            <p class="st-hint">A new key disconnects the device until it gets the new one (a new code does that).</p>
+          </details>`}
       </section>`;
   }
 
@@ -312,7 +338,9 @@ class SettingsManager {
       <section class="db-card st-card">
         <div class="st-card-head"><h2>Device & server</h2><p>Your bag's BeePack device sends checks to this server.</p></div>
         <div class="st-status-line"><span class="db-device-dot on"></span>Connected to <strong>${e(window.location.origin)}</strong></div>
-        <p class="st-hint">To use the BeePack phone app with this server, enter this address in the app under Settings → Device &amp; server. The phone must be on the same network.</p>
+        ${(this.phoneAddresses || []).length ? `
+          <p class="st-hint">Address for the phone app and the bag's device: ${this.phoneAddresses.map(a => `<strong class="st-copyable">${e(a)}</strong>`).join(' or ')}. The phone and the bag must be on the same Wi-Fi as this computer.</p>`
+          : `<p class="st-hint">To use the BeePack phone app with this server, enter this server's address in the app. The phone must be on the same network.</p>`}
       </section>
       ${this.renderDeviceKeys()}`;
     }
@@ -549,6 +577,22 @@ class SettingsManager {
       }));
     });
 
+    // Device codes for connecting a bag's ESP32
+    c.querySelectorAll('[data-link-code]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const bagId = btn.getAttribute('data-link-code');
+        const data = await this.api(`/api/user/bags/${encodeURIComponent(bagId)}/link-code`, { method: 'POST' }).catch(() => ({}));
+        if (data.success) {
+          this.linkCodes = { ...(this.linkCodes || {}), [bagId]: { code: data.code, expiresAt: data.expiresAt } };
+          this.render();
+        } else {
+          btn.disabled = false;
+          this.toast(data.error || "Couldn't get a code. Check the connection to the server.", 'error');
+        }
+      });
+    });
+
     // Device & server
     const formServer = byId('formServerConnection');
     if (formServer) {
@@ -578,6 +622,7 @@ class SettingsManager {
         // Sessions belong to one server: sign out of this one first, then switch.
         window.authManager.logout();
         if (window.beepackLocalBackend) window.beepackLocalBackend.setServerUrl(url);
+        window.authManager.serverChanged();
         window.authManager.openAuthModal();
       });
     }

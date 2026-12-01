@@ -5810,3 +5810,44 @@ body.app-shell .ambient-spotlight {
   font-size: 0.85rem;
   line-height: 1.4;
 }
+
+/* Device codes (Settings > Device & server > Bag devices) */
+.st-link-code {
+  display: inline-block;
+  margin: 0.35rem 0 0.15rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-cyan);
+  background: rgba(0, 229, 255, 0.06);
+  color: #FFFFFF;
+  font-family: var(--font-mono);
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+.st-small-btn { padding: 0.5rem 0.9rem; font-size: 0.85rem; white-space: nowrap; }
+.st-advanced { margin-top: 1rem; }
+.st-advanced summary { cursor: pointer; color: var(--text-secondary); font-size: 0.85rem; }
+.st-advanced[open] summary { margin-bottom: 0.5rem; }
+.st-copyable { user-select: all; color: #FFFFFF; }
+
+/* Phone app: server step and server line in the sign-in sheet */
+.auth-link-btn {
+  background: none;
+  border: none;
+  padding: 0.25rem 0;
+  color: var(--accent-cyan);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.auth-link-btn:hover { text-decoration: underline; }
+#btnOfflineDemo { display: block; margin: 1rem auto 0; color: var(--text-secondary); }
+.auth-server-line {
+  margin: 1.1rem 0 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.auth-server-line strong { color: var(--text-secondary); font-weight: 500; }

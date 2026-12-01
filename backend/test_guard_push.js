@@ -149,6 +149,13 @@ async function run() {
   assert(emails.length === 1 && /Wallet/.test(emails[0].subject), 'A missing-items email is sent too');
 
   sent.length = 0;
+  const again = await request('POST', '/api/hardware/scan', { tags: ['11AA22BB'] }, null, device);
+  assert(again.body.notification === null && again.body.scan.alerted === false, 'Closing the bag again with the same item missing does not repeat the alert');
+  const different = await request('POST', '/api/hardware/scan', { tags: [] }, null, device);
+  assert(different.body.notification && different.body.notification.type === 'MISSING_ITEM', 'A different set of missing items does alert');
+  await waitFor(() => sent.length === 1);
+  sent.length = 0;
+
   const allThere = await request('POST', '/api/hardware/scan', { tags: ['11AA22BB', '33CC44DD'] }, null, device);
   assert(allThere.body.scan.isAllPresent === true && allThere.body.notification === null, 'Everything packed: no alert');
 
@@ -158,6 +165,21 @@ async function run() {
   await request('PUT', '/api/user/schedule', { activeDays: DAYS }, a.token);
   await sleep(200);
   assert(sent.length === 0, 'No phone notification for those');
+
+  console.log('\n--- Connecting the ESP32 with a code ---');
+  const info = await request('GET', '/api/connect-info');
+  assert(info.status === 200 && Array.isArray(info.body.addresses), 'The server tells the app which address phones and the bag should use');
+  assert((await request('POST', `/api/user/bags/${bag.id}/link-code`, null, b.token)).status === 404, "Another user can't get a code for your bag");
+  const codeRes = await request('POST', `/api/user/bags/${bag.id}/link-code`, null, a.token);
+  const code = codeRes.body.code;
+  assert(codeRes.status === 200 && /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(code), `The app gets a short code (${code})`);
+  assert((await request('POST', '/api/device/link', { code: 'ABC' })).status === 400, 'A malformed code is rejected');
+  assert((await request('POST', '/api/device/link', { code: 'ZZZZ-ZZZZ' })).status === 404, 'A wrong code is rejected');
+  const linked = await request('POST', '/api/device/link', { code: code.toLowerCase().replace('-', ' ') });
+  assert(linked.status === 200 && linked.body.deviceKey === bag.deviceKey && linked.body.bag.name === 'College Bag', 'The bag swaps the code for its device key (any letter case or spacing)');
+  assert((await request('POST', '/api/device/link', { code })).status === 404, 'A code works only once');
+  const linkedBag = (await request('GET', '/api/user/bags', null, a.token)).body.bags[0];
+  assert(!!linkedBag.deviceLinkedAt && !linkedBag.linkCodeHash, 'The app sees the device as connected; the used code is gone');
 
   console.log('\n--- Guard mode ---');
   assert((await request('POST', `/api/user/bags/${bag.id}/guard`, { guardMode: 'yes' }, a.token)).status === 400, 'guardMode must be true or false');

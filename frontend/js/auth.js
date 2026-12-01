@@ -515,6 +515,96 @@ class AuthManager {
   }
 
 
+  // The phone app switched to another BeePack server: its sign-in options
+  // (Google client ID, email sign-in) must be loaded again from that server
+  serverChanged() {
+    this.authConfig = null;
+    this.authConfigLoading = null;
+    this.nativeGoogleReady = null;
+    this.gisReady = null;
+    try { localStorage.removeItem('rb_offline_demo'); } catch (e) { /* ignore */ }
+  }
+
+  static serverUrl() {
+    const lb = window.beepackLocalBackend;
+    return lb && lb.getServerUrl ? lb.getServerUrl() : '';
+  }
+
+  // Phone app without a server: ask for the server first (unless the user
+  // chose the offline demo, which keeps data on the phone)
+  needsServerStep() {
+    if (!AuthManager.isNativeApp()) return false;
+    if (this.forceServerStep) return true;
+    let offline = false;
+    try { offline = localStorage.getItem('rb_offline_demo') === '1'; } catch (e) { /* ignore */ }
+    return !AuthManager.serverUrl() && !offline;
+  }
+
+  renderServerStep(modal) {
+    const esc = AuthManager.esc;
+    const current = AuthManager.serverUrl();
+    modal.innerHTML = `
+      <div class="auth-modal-card auth-sheet" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <button class="auth-modal-close" id="btnAuthClose" aria-label="Close">✕</button>
+        <div class="auth-modal-header">
+          <h2 class="auth-modal-title" id="authModalTitle">Connect to BeePack</h2>
+          <p class="auth-modal-desc">Enter your BeePack server's address. It's shown when the server starts, and on the BeePack website under Settings → Device &amp; server.</p>
+        </div>
+        <div class="auth-modal-body">
+          <form id="authServerForm" class="auth-form-section" novalidate>
+            <div class="auth-input-group">
+              <label for="authServerUrl">Server address</label>
+              <div class="auth-input-wrapper">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg>
+                <input type="url" id="authServerUrl" class="auth-input" placeholder="http://192.168.1.10:3000" value="${esc(current)}" inputmode="url" autocapitalize="off" autocomplete="url" spellcheck="false">
+              </div>
+            </div>
+            <button type="submit" class="btn-primary auth-submit" id="btnAuthServer"><span id="btnAuthServerText">Connect</span></button>
+          </form>
+          <p class="auth-form-error" id="authFormError" role="alert" hidden></p>
+          <button type="button" class="auth-link-btn" id="btnOfflineDemo">Try the offline demo instead</button>
+        </div>
+      </div>`;
+
+    modal.querySelector('#btnAuthClose').addEventListener('click', () => this.closeAuthModal());
+    modal.querySelector('#btnOfflineDemo').addEventListener('click', () => {
+      try { localStorage.setItem('rb_offline_demo', '1'); } catch (e) { /* ignore */ }
+      if (window.beepackLocalBackend) window.beepackLocalBackend.setServerUrl('');
+      this.forceServerStep = false;
+      this.authConfig = null;
+      this.openAuthModal();
+    });
+
+    const form = modal.querySelector('#authServerForm');
+    const input = modal.querySelector('#authServerUrl');
+    const btn = modal.querySelector('#btnAuthServer');
+    const btnText = modal.querySelector('#btnAuthServerText');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      let url = (input.value || '').trim().replace(/\/+$/, '');
+      if (!url) return this.showAuthError("Enter the server's address.");
+      if (!/^https?:\/\//i.test(url)) url = `http://${url}`; // "192.168.1.10:3000" is fine too
+      btn.disabled = true;
+      btnText.textContent = 'Connecting…';
+      this.showAuthError('');
+      try {
+        const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.service !== 'beepack') throw new Error('not beepack');
+        if (window.beepackLocalBackend) window.beepackLocalBackend.setServerUrl(url);
+        this.serverChanged();
+        this.forceServerStep = false;
+        this.openAuthModal();
+      } catch (err) {
+        btn.disabled = false;
+        btnText.textContent = 'Connect';
+        this.showAuthError(`Couldn't reach BeePack at ${url}. Check the address, that the server is running, and that your phone is on the same Wi-Fi.`);
+      }
+    });
+    if (!current) setTimeout(() => input.focus(), 150);
+  }
+
   setupAuthModal() {
     let modal = document.getElementById('authModalOverlay');
     if (modal) return;
@@ -534,6 +624,7 @@ class AuthManager {
   // The sign-in sheet: Google, plus email sign-in when the server allows it
   // (development). While the options are loading, a short placeholder shows.
   renderModalContent(modal) {
+    if (this.needsServerStep()) return this.renderServerStep(modal);
     const esc = AuthManager.esc;
     const config = this.authConfig;
     const google = config && config.google;
@@ -620,11 +711,21 @@ class AuthManager {
           ${body}
           <p class="auth-form-error" id="authFormError" role="alert" hidden></p>
           <p class="auth-status" id="authStatus" aria-live="polite"></p>
+          ${native ? `<p class="auth-server-line">${AuthManager.serverUrl()
+            ? `Server: <strong>${esc(AuthManager.serverUrl().replace(/^https?:\/\//, ''))}</strong>`
+            : 'Offline demo (data stays on this phone)'} · <button type="button" class="auth-link-btn" id="btnChangeServer">Change</button></p>` : ''}
         </div>
       </div>
     `;
 
     modal.querySelector('#btnAuthClose').addEventListener('click', () => this.closeAuthModal());
+    const changeServer = modal.querySelector('#btnChangeServer');
+    if (changeServer) {
+      changeServer.addEventListener('click', () => {
+        this.forceServerStep = true;
+        this.renderModalContent(modal);
+      });
+    }
 
     const nativeBtn = modal.querySelector('#btnGoogleNative');
     if (nativeBtn) nativeBtn.addEventListener('click', () => this.signInWithGoogleNative());
@@ -678,6 +779,13 @@ class AuthManager {
       modal = document.getElementById('authModalOverlay');
     }
 
+    // Phone app without a server: ask for it first (sign-in options come from the server)
+    if (this.needsServerStep()) {
+      this.renderServerStep(modal);
+      modal.classList.add('open');
+      return;
+    }
+
     const show = () => {
       this.renderModalContent(modal);
       this.setBusy(false);
@@ -713,6 +821,7 @@ class AuthManager {
   closeAuthModal() {
     const modal = document.getElementById('authModalOverlay');
     if (modal) modal.classList.remove('open');
+    this.forceServerStep = false;
   }
 }
 

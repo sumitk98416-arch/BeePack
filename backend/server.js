@@ -17,6 +17,7 @@ const { sendBagOpenedEmail, sendBagClosedEmail, sendReminderEmail } = require('.
 const { store, transaction } = database;
 const app = express();
 const PORT = process.env.PORT || 3000;
+const REPEAT_ALERT_MS = Number(process.env.REPEAT_ALERT_MS) || 10 * 60 * 1000; // same missing-items alert at most once per 10 min
 
 // Route handlers are async (they wait for the database). Express 4 doesn't
 // catch errors thrown by async handlers, so hand them to the error handler.
@@ -1122,10 +1123,18 @@ app.post('/api/hardware/scan', requireDevice, async (req, res) => {
 
   await store.scans.insert(scanRecord);
 
-  // Missing items on a bag day: alert the owner (phone notification + email)
+  // Missing items on a bag day: alert the owner (phone notification + email),
+  // but not again for the same missing items within a few minutes (opening and
+  // closing the bag repeatedly shouldn't repeat the same alert)
   let notification = null;
-  if (missingItems.length > 0 && scanRecord.isTodayActive) {
-    const names = missingItems.map(m => m.name);
+  const names = missingItems.map(m => m.name);
+  const alreadyAlerted = async () => {
+    const recent = await store.notifications.find({ userId: user.id, type: 'MISSING_ITEM' }, { limit: 5 });
+    const sameSet = (list) => Array.isArray(list) && [...list].sort().join('\n') === [...names].sort().join('\n');
+    return recent.some(n => n.data && n.data.bagId === bag.id && sameSet(n.data.missingItems)
+      && Date.now() - new Date(n.timestamp).getTime() < REPEAT_ALERT_MS);
+  };
+  if (missingItems.length > 0 && scanRecord.isTodayActive && !(await alreadyAlerted())) {
     notification = await dispatchNotification({
       userId: user.id,
       type: 'MISSING_ITEM',
@@ -1134,6 +1143,7 @@ app.post('/api/hardware/scan', requireDevice, async (req, res) => {
       data: { bagId: bag.id, bagName: bag.name, scanId: scanRecord.id, missingItems: names }
     });
   }
+  scanRecord.alerted = !!notification;
 
   res.json({
     success: true,
@@ -1688,6 +1698,57 @@ async function setGuardMode(bag, guardMode, source) {
   return updated;
 }
 
+// ----------------------------------------------------
+// CONNECTING A BAG'S ESP32 WITH A SHORT CODE
+// Instead of copying the 40-character device key, the app shows a one-time
+// code (e.g. K7QX-M2PA, valid 10 minutes). It's typed on the bag's setup page
+// (or sent as LINK:<code> over USB) and the ESP32 swaps it for the key.
+// ----------------------------------------------------
+const LINK_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
+const LINK_CODE_MS = 10 * 60 * 1000;
+const hashLinkCode = (code) => crypto.createHash('sha256').update(`beepack-link:${code}`).digest('hex');
+const cleanLinkCode = (code) => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+function newLinkCode() {
+  const bytes = crypto.randomBytes(8);
+  const chars = Array.from(bytes, (b) => LINK_CODE_ALPHABET[b % LINK_CODE_ALPHABET.length]).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+app.post('/api/user/bags/:id/link-code', requireAuth, async (req, res) => {
+  const bag = await store.bags.findOne({ id: req.params.id, userId: req.user.id });
+  if (!bag) {
+    return res.status(404).json({ success: false, error: "Bag not found or unauthorized" });
+  }
+  const code = newLinkCode();
+  const expiresAt = new Date(Date.now() + LINK_CODE_MS).toISOString();
+  ensureDeviceKey(bag);
+  await store.bags.save({ ...bag, linkCodeHash: hashLinkCode(cleanLinkCode(code)), linkCodeExpiresAt: expiresAt });
+  res.json({ success: true, code, expiresAt });
+});
+
+// ESP32: swap a link code for this bag's device key (works once)
+app.post('/api/device/link', async (req, res) => {
+  const code = cleanLinkCode(req.body.code);
+  if (code.length !== 8) {
+    return res.status(400).json({ success: false, error: "Enter the 8-character code shown in the app." });
+  }
+  const bag = await store.bags.findOne({ linkCodeHash: { eq: hashLinkCode(code) } });
+  if (!bag || !bag.linkCodeExpiresAt || new Date(bag.linkCodeExpiresAt) < new Date()) {
+    return res.status(404).json({ success: false, error: "That code isn't valid or has expired. Get a new one in the app." });
+  }
+  // One use only: clear it (the update only succeeds if the code is still there)
+  const [claimed] = await store.bags.updateWhere(
+    { id: bag.id, linkCodeHash: { eq: hashLinkCode(code) } },
+    { linkCodeHash: null, linkCodeExpiresAt: null, deviceLinkedAt: nowIso() }
+  );
+  if (!claimed) {
+    return res.status(404).json({ success: false, error: "That code was already used. Get a new one in the app." });
+  }
+  await store.activities.insert(activity(bag.userId, 'DEVICE_LINKED', null, `A BeePack device was connected to ${bag.name}`));
+  res.json({ success: true, deviceKey: claimed.deviceKey, bag: { id: claimed.id, name: claimed.name } });
+});
+
 // App: turn guard mode on or off for one of your bags
 app.post('/api/user/bags/:id/guard', requireAuth, async (req, res) => {
   const { guardMode } = req.body;
@@ -2240,6 +2301,26 @@ app.get('/docs', (req, res) => {
 // LEGACY BACKWARD COMPATIBILITY (Landing page demo)
 // ----------------------------------------------------
 
+// The address the phone app and the ESP32 should use to reach this server.
+// Hosted: APP_URL. Running on a laptop: its addresses on the local network.
+function serverAddresses() {
+  if (process.env.APP_URL) return [process.env.APP_URL.replace(/\/+$/, '')];
+  const addresses = [];
+  for (const list of Object.values(require('os').networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) addresses.push(`http://${a.address}:${PORT}`);
+    }
+  }
+  return addresses;
+}
+
+app.get('/api/connect-info', (req, res) => {
+  // A laptop's network addresses are only shared while developing
+  const hosted = !!process.env.APP_URL;
+  if (!hosted && process.env.NODE_ENV === 'production') return res.json({ success: true, addresses: [] });
+  res.json({ success: true, addresses: serverAddresses() });
+});
+
 // Public reachability check (used by the app's "Test Connection" and by hosts).
 // Add ?deep=1 to also check the database; plain checks don't touch it, so
 // uptime pings don't keep a hosted database (Neon) awake.
@@ -2364,6 +2445,8 @@ if (require.main === module) {
     console.log(`  URL:      http://localhost:${PORT}`);
     console.log(`  API Base: http://localhost:${PORT}/api`);
     console.log(`  Docs:     http://localhost:${PORT}/docs`);
+    const phone = serverAddresses().filter(a => !/localhost/.test(a));
+    if (phone.length) console.log(`  Phone app & ESP32 address: ${phone.join('  or  ')}`);
     console.log(`======================================================\n`);
   });
 

@@ -21,3 +21,7 @@ database/data/pgdata/
 # Firebase server key (phone notifications): secret, never commit
 *firebase-adminsdk*.json
 firebase-service-account*.json
+
+# Android signing keys (never commit)
+*.keystore
+*.jks
