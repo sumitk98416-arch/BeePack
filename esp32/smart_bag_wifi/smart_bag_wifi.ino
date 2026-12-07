@@ -2,7 +2,7 @@
  * BeePack — Smart Bag firmware (ESP32 + RC522 RFID + reed switch, Wi-Fi)
  *
  * What it does
- *  1. Bag open/close detection: reed switch at the bag opening (60 ms debounce).
+ *  1. Bag open/close detection: reed switch at the bag opening (200 ms debounce).
  *     Every OPEN and CLOSED is logged and sent to the BeePack server.
  *  2. Automatic scan on close: when the bag closes it waits ~0.8 s, then scans
  *     for 3 s and reports the items that are present and MISSING.
@@ -31,7 +31,7 @@
  *
  * Wiring (see esp32/WIRING.md)
  *   RC522: SDA->GPIO5, SCK->18, MOSI->23, MISO->19, RST->22, 3.3V, GND
- *   Reed switch module DO -> GPIO27      Status LED -> GPIO2 (on-board LED)
+ *   Reed switch module DO -> GPIO4       Status LED -> GPIO2 (on-board LED)
  */
 
 #include <SPI.h>
@@ -39,13 +39,14 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 
 // ================= PINS (change here if your wiring differs) =================
 #define RST_PIN           22   // RC522 RST
 #define SS_PIN            5    // RC522 SDA (chip select)
-#define REED_SWITCH_PIN   27   // Reed switch module DO
+#define REED_SWITCH_PIN   4    // Reed switch module DO (checked on the real board)
 #define STATUS_LED_PIN    2    // Status LED (the on-board LED on most ESP32 dev boards)
 #define BUTTON_PIN        0    // BOOT button: press to scan
 #define BUZZER_PIN        -1   // Optional piezo buzzer (-1 = none)
@@ -56,20 +57,76 @@
 #define REED_CLOSED_LEVEL LOW
 
 // ================= TIMING =================
-const unsigned long REED_DEBOUNCE_MS = 60;    // reading must be stable this long
+// The reed switch flickers for up to ~70 ms as the magnet comes close (measured
+// on the real board), so a reading must hold for 200 ms before it counts.
+// Still instant for a zipper, and it prevents false open/close (and false
+// security alerts).
+const unsigned long REED_DEBOUNCE_MS = 200;
 const unsigned long SCAN_DELAY_MS    = 800;   // after closing, before scanning
 const unsigned long SCAN_WINDOW_MS   = 3000;  // how long a scan listens for tags
 
 // ================= DEFAULT CONFIG =================
-#define DEFAULT_SERVER_URL "http://192.168.1.10:3000"
+#define DEFAULT_SERVER_URL "https://br-divine-feather-bik9yw6e-api.compute.c-5.ap-southeast-1.aws.neon.tech" // BeePack online server
 #define HARDWARE_ID        "ESP32-BAG-01"
 #define AP_SSID            "BeePack-Setup"
 #define AP_PASS            "beepack123"
 #define MAX_TAGS           20
 #define MAX_ITEMS          20
 
+// Root certificates the online server's HTTPS certificate chains up to
+// (Amazon Root CA 1, and Starfield Services Root G2 which cross-signs it).
+// The bag only talks to a server with a valid certificate, so nobody can
+// pretend to be the server and collect its device key.
+static const char ROOT_CA[] =
+"-----BEGIN CERTIFICATE-----\n"
+"MIIDQTCCAimgAwIBAgITBmyfz5m/jAo54vB4ikPmljZbyjANBgkqhkiG9w0BAQsF\n"
+"ADA5MQswCQYDVQQGEwJVUzEPMA0GA1UEChMGQW1hem9uMRkwFwYDVQQDExBBbWF6\n"
+"b24gUm9vdCBDQSAxMB4XDTE1MDUyNjAwMDAwMFoXDTM4MDExNzAwMDAwMFowOTEL\n"
+"MAkGA1UEBhMCVVMxDzANBgNVBAoTBkFtYXpvbjEZMBcGA1UEAxMQQW1hem9uIFJv\n"
+"b3QgQ0EgMTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALJ4gHHKeNXj\n"
+"ca9HgFB0fW7Y14h29Jlo91ghYPl0hAEvrAIthtOgQ3pOsqTQNroBvo3bSMgHFzZM\n"
+"9O6II8c+6zf1tRn4SWiw3te5djgdYZ6k/oI2peVKVuRF4fn9tBb6dNqcmzU5L/qw\n"
+"IFAGbHrQgLKm+a/sRxmPUDgH3KKHOVj4utWp+UhnMJbulHheb4mjUcAwhmahRWa6\n"
+"VOujw5H5SNz/0egwLX0tdHA114gk957EWW67c4cX8jJGKLhD+rcdqsq08p8kDi1L\n"
+"93FcXmn/6pUCyziKrlA4b9v7LWIbxcceVOF34GfID5yHI9Y/QCB/IIDEgEw+OyQm\n"
+"jgSubJrIqg0CAwEAAaNCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMC\n"
+"AYYwHQYDVR0OBBYEFIQYzIU07LwMlJQuCFmcx7IQTgoIMA0GCSqGSIb3DQEBCwUA\n"
+"A4IBAQCY8jdaQZChGsV2USggNiMOruYou6r4lK5IpDB/G/wkjUu0yKGX9rbxenDI\n"
+"U5PMCCjjmCXPI6T53iHTfIUJrU6adTrCC2qJeHZERxhlbI1Bjjt/msv0tadQ1wUs\n"
+"N+gDS63pYaACbvXy8MWy7Vu33PqUXHeeE6V/Uq2V8viTO96LXFvKWlJbYK8U90vv\n"
+"o/ufQJVtMVT8QtPHRh8jrdkPSHCa2XV4cdFyQzR1bldZwgJcJmApzyMZFo6IQ6XU\n"
+"5MsI+yMRQ+hDKXJioaldXgjUkK642M4UwtBV8ob2xJNDd2ZhwLnoQdeXeGADbkpy\n"
+"rqXRfboQnoZsG4q5WTP468SQvvG5\n"
+"-----END CERTIFICATE-----\n"
+"-----BEGIN CERTIFICATE-----\n"
+"MIID7zCCAtegAwIBAgIBADANBgkqhkiG9w0BAQsFADCBmDELMAkGA1UEBhMCVVMx\n"
+"EDAOBgNVBAgTB0FyaXpvbmExEzARBgNVBAcTClNjb3R0c2RhbGUxJTAjBgNVBAoT\n"
+"HFN0YXJmaWVsZCBUZWNobm9sb2dpZXMsIEluYy4xOzA5BgNVBAMTMlN0YXJmaWVs\n"
+"ZCBTZXJ2aWNlcyBSb290IENlcnRpZmljYXRlIEF1dGhvcml0eSAtIEcyMB4XDTA5\n"
+"MDkwMTAwMDAwMFoXDTM3MTIzMTIzNTk1OVowgZgxCzAJBgNVBAYTAlVTMRAwDgYD\n"
+"VQQIEwdBcml6b25hMRMwEQYDVQQHEwpTY290dHNkYWxlMSUwIwYDVQQKExxTdGFy\n"
+"ZmllbGQgVGVjaG5vbG9naWVzLCBJbmMuMTswOQYDVQQDEzJTdGFyZmllbGQgU2Vy\n"
+"dmljZXMgUm9vdCBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkgLSBHMjCCASIwDQYJKoZI\n"
+"hvcNAQEBBQADggEPADCCAQoCggEBANUMOsQq+U7i9b4Zl1+OiFOxHz/Lz58gE20p\n"
+"OsgPfTz3a3Y4Y9k2YKibXlwAgLIvWX/2h/klQ4bnaRtSmpDhcePYLQ1Ob/bISdm2\n"
+"8xpWriu2dBTrz/sm4xq6HZYuajtYlIlHVv8loJNwU4PahHQUw2eeBGg6345AWh1K\n"
+"Ts9DkTvnVtYAcMtS7nt9rjrnvDH5RfbCYM8TWQIrgMw0R9+53pBlbQLPLJGmpufe\n"
+"hRhJfGZOozptqbXuNC66DQO4M99H67FrjSXZm86B0UVGMpZwh94CDklDhbZsc7tk\n"
+"6mFBrMnUVN+HL8cisibMn1lUaJ/8viovxFUcdUBgF4UCVTmLfwUCAwEAAaNCMEAw\n"
+"DwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFJxfAN+q\n"
+"AdcwKziIorhtSpzyEZGDMA0GCSqGSIb3DQEBCwUAA4IBAQBLNqaEd2ndOxmfZyMI\n"
+"bw5hyf2E3F/YNoHN2BtBLZ9g3ccaaNnRbobhiCPPE95Dz+I0swSdHynVv/heyNXB\n"
+"ve6SbzJ08pGCL72CQnqtKrcgfU28elUSwhXqvfdqlS5sdJ/PHLTyxQGjhdByPq1z\n"
+"qwubdQxtRbeOlKyWN7Wg0I8VRw7j6IPdj/3vQQF3zCepYoUz8jcI73HPdwbeyBkd\n"
+"iEDPfUYd/x7H4c7/I9vG+o1VTqkC50cRRj70/b17KSa7qWFiNyi2LSr2EIZkyXCn\n"
+"0q23KXB56jzaYyWf/Wi3MOxw+3WKt21gZ7IeyLnp2KhvAotnDU0mV3HaIPzBSlCN\n"
+"sSi6\n"
+"-----END CERTIFICATE-----\n";
+
 // ================= GLOBALS =================
 MFRC522 mfrc522(SS_PIN, RST_PIN);
+WiFiClientSecure secureClient; // https:// servers (the online server)
+WiFiClient plainClient;        // http:// servers (a laptop on the same Wi-Fi)
 Preferences prefs;
 WebServer setupServer(80);
 
@@ -155,6 +212,7 @@ void setup() {
   Serial.printf(">> RC522 version: 0x%02X %s\n", v,
                 (v == 0x91 || v == 0x92) ? "(OK)" : (v == 0x00 || v == 0xFF) ? "(NOT RESPONDING - check 3.3V and SPI wiring)" : "(detected)");
 
+  secureClient.setCACert(ROOT_CA);
   loadConfig();
   Serial.printf(">> Server: %s | Device key: %s | Guard mode: %s | Items saved: %d\n",
                 serverUrl.c_str(), deviceKey.length() ? "set" : "NOT SET (send KEY:<key>)",
@@ -555,16 +613,23 @@ void explainHttpError(int code) {
   }
 }
 
+// Start a request to the server: HTTPS (certificate checked) or plain HTTP
+void beginRequest(HTTPClient& http, const String& path) {
+  String url = serverUrl + path;
+  if (url.startsWith("https://")) http.begin(secureClient, url);
+  else http.begin(plainClient, url);
+  http.setTimeout(8000);
+  if (deviceKey.length()) http.addHeader("X-Device-Key", deviceKey);
+}
+
 int httpPost(const String& path, const String& payload, String& response) {
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("!! Wi-Fi not connected");
     return -1;
   }
   HTTPClient http;
-  http.begin(serverUrl + path);
-  http.setTimeout(6000);
+  beginRequest(http, path);
   http.addHeader("Content-Type", "application/json");
-  if (deviceKey.length()) http.addHeader("X-Device-Key", deviceKey);
   int code = http.POST(payload);
   if (code > 0) response = http.getString();
   if (code != 200) explainHttpError(code);
@@ -575,9 +640,7 @@ int httpPost(const String& path, const String& payload, String& response) {
 int httpGet(const String& path, String& response) {
   if (WiFi.status() != WL_CONNECTED) return -1;
   HTTPClient http;
-  http.begin(serverUrl + path);
-  http.setTimeout(6000);
-  if (deviceKey.length()) http.addHeader("X-Device-Key", deviceKey);
+  beginRequest(http, path);
   int code = http.GET();
   if (code > 0) response = http.getString();
   if (code != 200) explainHttpError(code);
@@ -740,6 +803,7 @@ bool connectToWifi() {
 
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf(">> Wi-Fi connected. IP %s, signal %d dBm\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    configTime(0, 0, "pool.ntp.org", "time.google.com"); // clock for HTTPS certificate checks
     return true;
   }
   Serial.println("!! Wi-Fi connection failed (check the name/password; the ESP32 needs 2.4 GHz).");

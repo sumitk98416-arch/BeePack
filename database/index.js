@@ -11,7 +11,7 @@
  * Usage:  const { store } = require('../database');
  *         const bag = await store.bags.findOne({ id, userId });
  */
-const { connect } = require('./client');
+const { connect, requireLocalOnly } = require('./client');
 const { initialData } = require('./seed');
 
 // name in code -> table, how to read the record's id, and (for history
@@ -32,7 +32,8 @@ const COLLECTIONS = {
   lists: { table: 'lists' }
 };
 
-const SCHEMA_VERSION = '1';
+// Bump whenever the tables change, so existing databases get the new ones
+const SCHEMA_VERSION = '2';
 
 function schemaSql() {
   const tables = Object.entries(COLLECTIONS)
@@ -299,7 +300,18 @@ let closed = false;
 // Create the tables, and give a brand-new database its starting data once
 // (demo data in development, only the built-in lists in production)
 async function initialize(client) {
-  await (client.migrate ? client.migrate(schemaSql()) : client.exec(schemaSql()));
+  // Tables already at this version: nothing to create (keeps start-up fast,
+  // e.g. for a Neon Function that starts fresh after being idle)
+  let current = null;
+  try {
+    const rows = await client.query(`SELECT value FROM beepack_meta WHERE key = 'schema_version'`);
+    current = rows[0] ? rows[0].value : null;
+  } catch (err) {
+    if (err.message === 'Database unavailable') throw err; // otherwise: a new database without tables yet
+  }
+  if (current !== SCHEMA_VERSION) {
+    await (client.migrate ? client.migrate(schemaSql()) : client.exec(schemaSql()));
+  }
   await client.transaction(async (tx) => {
     const claimed = await tx.query(
       `INSERT INTO beepack_meta (key, value) VALUES ('seeded', now()::text) ON CONFLICT (key) DO NOTHING RETURNING key`
@@ -360,7 +372,7 @@ let viewerServer = null;
 async function openLocalViewerPort(port) {
   const client = await ready();
   if (client.kind !== 'pglite' || !port || viewerServer) return null;
-  const { PGLiteSocketServer } = require('@electric-sql/pglite-socket');
+  const { PGLiteSocketServer } = requireLocalOnly('@electric-sql/pglite-socket');
   const server = new PGLiteSocketServer({ db: client.pglite, host: '127.0.0.1', port, maxConnections: 4 });
   await server.start();
   viewerServer = server;

@@ -11,7 +11,7 @@ const { SessionStore } = require('./session_store');
 const google = require('./google_auth');
 const push = require('./push_service');
 const { dispatchNotification } = require('./notifications');
-const { startScheduler, refreshScheduler } = require('./reminder_scheduler');
+const { startScheduler, refreshScheduler, checkPendingReminders } = require('./reminder_scheduler');
 const { sendBagOpenedEmail, sendBagClosedEmail, sendReminderEmail } = require('./email_service');
 
 const { store, transaction } = database;
@@ -38,7 +38,11 @@ for (const method of ['get', 'post', 'put', 'delete', 'patch', 'all']) {
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, '../frontend')));
+// The website (and the app's screens). The online API server (Neon Function)
+// doesn't include them: the phone app carries its own screens.
+const FRONTEND_DIR = path.join(__dirname, '../frontend');
+const hasFrontend = process.env.BEEPACK_RUNTIME !== 'neon-function' && fs.existsSync(path.join(FRONTEND_DIR, 'index.html'));
+if (hasFrontend) app.use(express.static(FRONTEND_DIR));
 
 const nowIso = () => new Date().toISOString();
 // Unique ids (a timestamp alone repeats when two records are made in the same millisecond)
@@ -2305,6 +2309,10 @@ app.get('/docs', (req, res) => {
 // Hosted: APP_URL. Running on a laptop: its addresses on the local network.
 function serverAddresses() {
   if (process.env.APP_URL) return [process.env.APP_URL.replace(/\/+$/, '')];
+  // Neon Function: its public address is built from the branch it runs on
+  if (process.env.NEON_BRANCH_ID && process.env.NEON_FUNCTION_HOST_SUFFIX && process.env.BEEPACK_FUNCTION_SLUG) {
+    return [`https://${process.env.NEON_BRANCH_ID}-${process.env.BEEPACK_FUNCTION_SLUG}${process.env.NEON_FUNCTION_HOST_SUFFIX}`];
+  }
   const addresses = [];
   for (const list of Object.values(require('os').networkInterfaces())) {
     for (const a of list || []) {
@@ -2383,6 +2391,19 @@ app.post('/api/reset-db', async (req, res) => {
   res.json({ success: true, message: "Database reset to defaults" });
 });
 
+// Neon Function Trigger: fires due reminders on a schedule (the online server
+// isn't running all the time, so it can't keep its own timer). Neon strips
+// x-neon-* headers sent by anyone else, so this header proves the call is
+// Neon's own; it must match the invocation id in the body.
+app.post('/api/internal/reminders', async (req, res) => {
+  const invocation = req.headers['x-neon-trigger-invocation-id'];
+  if (process.env.BEEPACK_RUNTIME !== 'neon-function' || !invocation || invocation !== (req.body && req.body.invocation_id)) {
+    return res.status(404).json({ success: false, error: 'Not found' });
+  }
+  const fired = await checkPendingReminders();
+  res.json({ success: true, fired: fired.length });
+});
+
 // Unknown API routes answer with JSON, not the web page
 const API_PREFIXES = ['/api', '/auth', '/users', '/items', '/rfid', '/bag', '/reminders', '/activity', '/notifications'];
 app.all('*', (req, res, next) => {
@@ -2394,7 +2415,10 @@ app.all('*', (req, res, next) => {
 
 // Single Page App Fallback
 app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, '../frontend/index.html'));
+  if (!hasFrontend) {
+    return res.json({ success: true, service: 'beepack', message: 'BeePack API. Use the BeePack app.', docs: '/docs' });
+  }
+  res.sendFile(path.join(FRONTEND_DIR, 'index.html'));
 });
 
 // Errors become JSON (never an HTML page with a stack trace)
@@ -2465,4 +2489,13 @@ if (require.main === module) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-module.exports = { app, server };
+// Online server (Neon Function): start the reminder timer on the first request.
+// It only runs while the function is awake; the scheduled trigger covers the rest.
+let backgroundStarted = false;
+function startBackgroundWork() {
+  if (backgroundStarted) return;
+  backgroundStarted = true;
+  startScheduler();
+}
+
+module.exports = { app, server, startBackgroundWork };

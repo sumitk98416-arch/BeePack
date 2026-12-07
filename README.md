@@ -146,6 +146,17 @@ To run without Neon (offline), remove or rename `.env.local`: the server falls b
 
 Tests never use `.env.local`. To run them against a hosted database, give them a throwaway one (e.g. a temporary Neon branch): `BEEPACK_TEST_DATABASE_URL=… npm test`. They wipe it, and refuse to run against the database in `.env.local`.
 
+### The online server (Neon Functions)
+
+BeePack's server runs online as a **Neon Function** in the same region as its database (Singapore), so the app and the bag work anywhere, with no laptop:
+
+**https://br-divine-feather-bik9yw6e-api.compute.c-5.ap-southeast-1.aws.neon.tech**
+
+- The Android app built on GitHub has this address built in (repository variable `APP_SERVER_URL`), and the ESP32 firmware uses it by default (HTTPS, certificate checked).
+- `backend/function.mjs` runs the same Express API (`npm start`) as a Neon Function; `neon.ts` declares it, its settings, and a schedule that fires due reminders every 30 minutes.
+- Deploy changes: put the secrets in `.env.deploy` (gitignored): `FIREBASE_SERVICE_ACCOUNT=<base64 of the Firebase key .json>` and `ALLOW_DEMO_LOGIN=true` (until Google sign-in is set up). Then run `neon deploy --env .env.deploy`.
+- `npm start` still runs the server (and the website) on your laptop, using the same database.
+
 ### Alerts: guard mode, missing items and phone notifications
 
 - **Missing items:** when the bag closes, the ESP32 scans it. On a bag day (your schedule), any missing item sends an alert.
@@ -248,7 +259,7 @@ PostgreSQL data layer:
 | **SCK** | GPIO 18 | SPI Clock |
 | **MOSI** | GPIO 23 | SPI Master Out Slave In |
 | **MISO** | GPIO 19 | SPI Master In Slave Out |
-| **REED SWITCH (DO)** | GPIO 27 | Bag open/close sensor (closed = LOW) |
+| **REED SWITCH (DO)** | GPIO 4 | Bag open/close sensor (closed = LOW) |
 | **STATUS LED** | GPIO 2 | On-board LED: long blink = all present, fast = missing, rapid = security alert |
 | **SCAN BUTTON** | GPIO 0 | The board's BOOT button |
 

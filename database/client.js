@@ -13,6 +13,11 @@ const path = require('path');
 
 const DEFAULT_PGLITE_DIR = path.join(__dirname, 'data', 'pgdata');
 
+// Loads a package that only the local database uses (PGlite). Written so a
+// bundler leaves it out of the online server (Neon Function), which always
+// uses DATABASE_URL.
+const requireLocalOnly = (name) => module.require(name);
+
 // Errors that mean "the database can't be reached", as opposed to a bad query.
 const OUTAGE_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE']);
 
@@ -129,7 +134,7 @@ function lockDirectory(dir) {
 }
 
 async function connectPglite(dir) {
-  const { PGlite } = require('@electric-sql/pglite');
+  const { PGlite } = requireLocalOnly('@electric-sql/pglite');
   let unlock = () => {};
   if (!dir.startsWith('memory://')) {
     require('fs').mkdirSync(dir, { recursive: true });
@@ -163,4 +168,4 @@ async function connect() {
   return connectPglite(process.env.BEEPACK_PGLITE_DIR || DEFAULT_PGLITE_DIR);
 }
 
-module.exports = { connect, connectPglite, isOutage, DEFAULT_PGLITE_DIR };
+module.exports = { connect, connectPglite, isOutage, requireLocalOnly, DEFAULT_PGLITE_DIR };

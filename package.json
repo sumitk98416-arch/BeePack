@@ -8,7 +8,7 @@
     "dev": "node backend/server.js",
     "build": "node scripts/check-syntax.js",
     "push:check": "node scripts/check-push.js",
-    "test": "node backend/test_api.js && node backend/test_v2_flow.js && node backend/test_beepack_backend.js && node backend/test_tag_pairing.js && node backend/test_security.js && node backend/test_google_auth.js && node backend/test_guard_push.js && node backend/test_email.js",
+    "test": "node backend/test_api.js && node backend/test_v2_flow.js && node backend/test_beepack_backend.js && node backend/test_tag_pairing.js && node backend/test_security.js && node backend/test_google_auth.js && node backend/test_guard_push.js && node backend/test_function.mjs && node backend/test_email.js",
     "test:api": "node backend/test_api.js",
     "test:v2": "node backend/test_v2_flow.js",
     "test:person2": "node backend/test_beepack_backend.js",
@@ -16,13 +16,15 @@
     "test:security": "node backend/test_security.js",
     "test:google": "node backend/test_google_auth.js",
     "test:guard": "node backend/test_guard_push.js",
+    "test:online": "node backend/test_function.mjs",
     "test:email": "node backend/test_email.js",
     "cap:sync": "npx cap sync",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios",
     "db:import": "node database/import_json.js",
     "db:view": "node database/view.js",
-    "db:copy-local-to-hosted": "node database/copy_local_to_hosted.js"
+    "db:copy-local-to-hosted": "node database/copy_local_to_hosted.js",
+    "db:copy": "node database/copy_database.js"
   },
   "keywords": [
     "esp32",
@@ -48,9 +50,11 @@
     "@electric-sql/pglite-socket": "^0.3.1",
     "@neon/config": "^1.14.8",
     "@neon/env": "^2.1.11",
+    "@neon/functions": "^0.11.0",
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "jose": "^6.2.18",
+    "light-my-request": "^6.8.1",
     "nodemailer": "^10.6.1",
     "pg": "^8.23.1"
   },

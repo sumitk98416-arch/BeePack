@@ -25,3 +25,6 @@ firebase-service-account*.json
 # Android signing keys (never commit)
 *.keystore
 *.jks
+
+# Deploy secrets for the online server (neon deploy --env .env.deploy)
+.env.deploy

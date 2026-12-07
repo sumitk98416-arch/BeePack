@@ -46,7 +46,7 @@ The status LED is the ESP32 board's own LED (GPIO 2). A buzzer and a battery vol
 |---|---|---|---|
 | **Reed switch module** | VCC | **3V3** | |
 | | GND | **GND** | |
-| | DO | **GPIO 27** | Read with `INPUT_PULLUP`. Bag **closed** (magnet near) = LOW. If open/closed come out reversed, change `REED_CLOSED_LEVEL` to `HIGH` in the firmware. |
+| | DO | **GPIO 4** | Read with `INPUT_PULLUP`. Bag **closed** (magnet near) = LOW. If open/closed come out reversed, change `REED_CLOSED_LEVEL` to `HIGH` in the firmware. |
 | **Status LED** | — | **GPIO 2** | The board's own LED. One long blink = all items present, fast blinks = items missing, rapid blinks = security alert. On while scanning and while the Wi-Fi setup portal is open. |
 | **Scan button** | — | **GPIO 0** | The board's BOOT button: press to scan. |
 
@@ -86,4 +86,4 @@ The status LED is the ESP32 board's own LED (GPIO 2). A buzzer and a battery vol
 - In active scanning mode, ESP32 draws **~80–120mA**.
 - In **BLE deep sleep**, ESP32 draws **< 15µA**.
 - The current firmware stays awake (Wi-Fi on) so it can report the bag opening at any moment; with the 500 mAh battery expect hours, not weeks.
-- For long battery life (future work): a bare ESP32 module instead of a dev board, and deep sleep woken by the reed switch (GPIO 27 is an RTC pin, so it can wake the chip).
+- For long battery life (future work): a bare ESP32 module instead of a dev board, and deep sleep woken by the reed switch (GPIO 4 is an RTC pin, so it can wake the chip).
