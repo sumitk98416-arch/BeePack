@@ -127,10 +127,11 @@ async function runTests() {
   const itemsRes = await request('POST', '/api/onboarding/items', {
     bagId,
     items: [
-      { name: 'Work Laptop', rfidUid: 'AA11BB22', category: 'Electronics', importance: 'critical' },
-      { name: 'Office Security Pass', rfidUid: 'CC33DD44', category: 'Credentials', importance: 'critical' },
-      { name: 'Laptop Charger', rfidUid: 'EE55FF66', category: 'Electronics', importance: 'medium' },
-      { name: 'House Keys', rfidUid: '11223344', category: 'Personal', importance: 'critical' }
+      // Paired in the app (the user tapped the tag on the reader)
+      { name: 'Work Laptop', rfidUid: 'AA11BB22', rfidPairedAt: new Date().toISOString(), category: 'Electronics', importance: 'critical' },
+      { name: 'Office Security Pass', rfidUid: 'CC33DD44', rfidPairedAt: new Date().toISOString(), category: 'Credentials', importance: 'critical' },
+      { name: 'Laptop Charger', rfidUid: 'EE55FF66', rfidPairedAt: new Date().toISOString(), category: 'Electronics', importance: 'medium' },
+      { name: 'House Keys', rfidUid: '11223344', rfidPairedAt: new Date().toISOString(), category: 'Personal', importance: 'critical' }
     ]
   }, userToken);
 

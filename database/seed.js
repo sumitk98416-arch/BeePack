@@ -56,6 +56,7 @@ const DEFAULT_SEED_DATA = {
       name: "Laptop",
       category: "Electronics",
       rfidUid: "E2801160",
+      rfidPairedAt: new Date(Date.now() - 14 * 86400000).toISOString(), // demo tags, already paired
       type: "REGULAR",
       status: "IN_BAG",
       importance: "critical",
@@ -70,6 +71,7 @@ const DEFAULT_SEED_DATA = {
       name: "Wallet",
       category: "Personal",
       rfidUid: "5D88C94B",
+      rfidPairedAt: new Date(Date.now() - 14 * 86400000).toISOString(), // demo tags, already paired
       type: "REGULAR",
       status: "IN_BAG",
       importance: "critical",
@@ -84,6 +86,7 @@ const DEFAULT_SEED_DATA = {
       name: "Keys",
       category: "Personal",
       rfidUid: "C390E41A",
+      rfidPairedAt: new Date(Date.now() - 14 * 86400000).toISOString(), // demo tags, already paired
       type: "REGULAR",
       status: "IN_BAG",
       importance: "critical",
@@ -98,6 +101,7 @@ const DEFAULT_SEED_DATA = {
       name: "Notebook",
       category: "Stationery",
       rfidUid: "A1B2C3D4",
+      rfidPairedAt: new Date(Date.now() - 14 * 86400000).toISOString(), // demo tags, already paired
       type: "REGULAR",
       status: "IN_BAG",
       importance: "medium",
@@ -112,6 +116,7 @@ const DEFAULT_SEED_DATA = {
       name: "Charger",
       category: "Electronics",
       rfidUid: "7F3E2A10",
+      rfidPairedAt: new Date(Date.now() - 14 * 86400000).toISOString(), // demo tags, already paired
       type: "REGULAR",
       status: "IN_BAG",
       importance: "medium",

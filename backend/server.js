@@ -516,9 +516,10 @@ app.post('/api/onboarding/items', requireAuth, async (req, res) => {
       bagId: targetBag.id,
       name: itemData.name.trim(),
       category: itemData.category || "General",
-      rfidUid: normalizeUid(itemData.rfidUid) || randomPlaceholderUid(),
-      // Set when the UID came from a real tag (pairing); presets are demo UIDs
-      rfidPairedAt: typeof itemData.rfidPairedAt === 'string' ? itemData.rfidPairedAt : null,
+      // Only a tag paired in the app (rfidPairedAt) is real; anything else gets
+      // a placeholder until the user pairs the item's tag
+      rfidUid: (typeof itemData.rfidPairedAt === 'string' && normalizeUid(itemData.rfidUid)) || randomPlaceholderUid(),
+      rfidPairedAt: typeof itemData.rfidPairedAt === 'string' && normalizeUid(itemData.rfidUid) ? itemData.rfidPairedAt : null,
       importance: itemData.importance || "critical",
       createdAt: nowIso(),
       updatedAt: nowIso()
@@ -886,7 +887,8 @@ async function handleBagCheck(req, res) {
   const isTodayActive = (schedule.activeDays || []).includes(todayCode);
 
   // Retrieve expected items for this bag
-  const expectedItems = await store.items.find({ userId, bagId: bag.id });
+  // Only items paired with a real tag can be detected by the bag
+  const expectedItems = (await store.items.find({ userId, bagId: bag.id })).filter(isPaired);
 
   // Normalize scanned UIDs
   const cleanScannedUids = (Array.isArray(scannedUids) ? scannedUids : [])
@@ -990,8 +992,13 @@ function normalizeUid(uid) {
 // Placeholder UID for an item that hasn't been paired with a real tag yet
 const randomPlaceholderUid = () => normalizeUid(`TAG_${crypto.randomBytes(4).toString('hex').toUpperCase()}`);
 
+// An item is tracked by the bag once it's paired with a real tag. Unpaired
+// items have a placeholder ID that no tag will ever match.
+const isPaired = (item) => !!(item && item.rfidPairedAt);
+
+// The paired item that already uses this tag, if any
 async function findItemWithUid(userId, uid, exceptItemId = null) {
-  const items = await store.items.find({ userId });
+  const items = (await store.items.find({ userId })).filter(isPaired);
   return items.find(i => normalizeUid(i.rfidUid) === uid && i.id !== exceptItemId) || null;
 }
 
@@ -1007,7 +1014,7 @@ function getCapture(userId) {
 // Apply a hardware scan to an open pairing window. Returns the updated capture.
 async function applyScanToCapture(capture, userId, uids) {
   const ignore = new Set(capture.ignoreUids || []);
-  const pairedUids = new Set((await store.items.find({ userId })).map(i => normalizeUid(i.rfidUid)));
+  const pairedUids = new Set((await store.items.find({ userId })).filter(isPaired).map(i => normalizeUid(i.rfidUid)));
   const newTags = [...new Set(uids)].filter(uid => uid && !ignore.has(uid) && !pairedUids.has(uid));
   capture.lastScanAt = nowIso();
   capture.newTags = newTags;
@@ -1100,7 +1107,8 @@ app.post('/api/hardware/scan', requireDevice, async (req, res) => {
     });
   }
 
-  const expectedItems = await store.items.find({ userId: user.id, bagId: bag.id });
+  // Only items paired with a real tag can be detected (unpaired ones are never "missing")
+  const expectedItems = (await store.items.find({ userId: user.id, bagId: bag.id })).filter(isPaired);
   const uidOf = (item) => String(item.rfidUid || '').toUpperCase();
   const presentItems = expectedItems.filter(i => cleanUids.includes(uidOf(i)));
   const missingItems = expectedItems.filter(i => !cleanUids.includes(uidOf(i)));
@@ -1440,6 +1448,7 @@ const handleCreateItem = async (req, res) => {
     name: name.trim(),
     category: category || "General",
     rfidUid: normalizeUid(rfidUid) || randomPlaceholderUid(),
+    rfidPairedAt: normalizeUid(rfidUid) ? nowIso() : null,
     type: (type && String(type).toUpperCase() === 'TEMPORARY') ? 'TEMPORARY' : 'REGULAR',
     status: (status && String(status).toUpperCase() === 'REMOVED') ? 'REMOVED' : 'IN_BAG',
     importance: importance || "medium",
@@ -1466,7 +1475,10 @@ const handleUpdateItem = async (req, res) => {
   let statusChange = null;
 
   if (typeof name === 'string' && name.trim()) item.name = name.trim();
-  if (rfidUid) item.rfidUid = normalizeUid(rfidUid);
+  if (rfidUid && normalizeUid(rfidUid)) {
+    item.rfidUid = normalizeUid(rfidUid);
+    item.rfidPairedAt = nowIso();
+  }
   if (type) item.type = (String(type).toUpperCase() === 'TEMPORARY') ? 'TEMPORARY' : 'REGULAR';
   if (category) item.category = category;
   if (importance) item.importance = importance;
@@ -1529,6 +1541,7 @@ const handleRfidRegister = async (req, res) => {
   }
 
   item.rfidUid = cleanUid;
+  item.rfidPairedAt = nowIso();
   item.updatedAt = nowIso();
   await store.items.save(item);
 
@@ -1770,7 +1783,7 @@ app.post('/api/user/bags/:id/guard', requireAuth, async (req, res) => {
 // ESP32: what the bag needs to know (its items and guard mode), asked at start-up
 app.get('/api/device/status', requireDevice, async (req, res) => {
   const bag = req.deviceBag;
-  const items = await store.items.find({ userId: bag.userId, bagId: bag.id });
+  const items = (await store.items.find({ userId: bag.userId, bagId: bag.id })).filter(isPaired);
   res.json({
     success: true,
     bag: { id: bag.id, name: bag.name },

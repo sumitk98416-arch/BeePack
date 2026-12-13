@@ -104,7 +104,12 @@ async function run() {
   const a = (await request('POST', '/api/auth/google', { email: `guard.${stamp}@example.com`, name: 'Guard Tester' })).body;
   const bagRes = await request('POST', '/api/onboarding/bag', { name: 'College Bag', hardwareId: 'ESP32-GUARD' }, a.token);
   const bag = bagRes.body.bag;
-  await request('POST', '/api/onboarding/items', { bagId: bag.id, items: [{ name: 'ID Card', rfidUid: '11AA22BB' }, { name: 'Wallet', rfidUid: '33CC44DD' }] }, a.token);
+  const paired = new Date().toISOString();
+  await request('POST', '/api/onboarding/items', { bagId: bag.id, items: [
+    { name: 'ID Card', rfidUid: '11AA22BB', rfidPairedAt: paired },
+    { name: 'Wallet', rfidUid: '33CC44DD', rfidPairedAt: paired },
+    { name: 'Umbrella', rfidUid: 'DEADBEEF' } // skipped in step 5: not paired
+  ] }, a.token);
   await request('POST', '/api/onboarding/complete', null, a.token);
   await request('PUT', '/api/user/schedule', { activeDays: DAYS }, a.token); // every day is a bag day
   const device = { 'X-Device-Key': bag.deviceKey };
@@ -135,12 +140,17 @@ async function run() {
   const status = await request('GET', '/api/device/status', null, null, device);
   assert(status.status === 200 && status.body.guardMode === false && status.body.bag.name === 'College Bag', 'Device status: bag name and guard mode');
   assert(status.body.registered.length === 2 && status.body.registered.some((i) => i.uid === '11AA22BB' && i.name === 'ID Card'), 'Device gets its item list (UID + name)');
+  assert(!status.body.registered.some((i) => i.name === 'Umbrella'), 'Items without a paired tag are not sent to the bag');
+  const allItems = (await request('GET', '/api/user/items', null, a.token)).body.items;
+  const umbrella = allItems.find((i) => i.name === 'Umbrella');
+  assert(umbrella && !umbrella.rfidPairedAt && umbrella.rfidUid !== 'DEADBEEF', "A skipped item doesn't keep a made-up tag ID");
   assert((await request('GET', '/api/device/status', null, null, { 'X-Device-Key': 'dk_wrong' })).status === 401, 'Device status needs the device key');
 
   console.log('\n--- Missing items from the bag ---');
   sent.length = 0;
   const scan = await request('POST', '/api/hardware/scan', { tags: ['11AA22BB'] }, null, device);
   assert(scan.status === 200 && scan.body.scan.missingItems.length === 1 && scan.body.notification && scan.body.notification.type === 'MISSING_ITEM', 'A bag scan with a missing item raises a MISSING_ITEM alert');
+  assert(scan.body.scan.totalExpected === 2 && !scan.body.scan.missingItems.some((m) => m.name === 'Umbrella'), 'An unpaired item is never reported missing');
   assert(scan.body.registered.length === 2 && scan.body.guardMode === false, 'The scan reply includes the item list and guard mode for the ESP32');
   assert(scan.body.scan.batteryLevel === null, 'No battery reading is shown as unknown (not a made-up 95%)');
   assert(await waitFor(() => sent.length === 1), 'The missing-item alert is sent to the phone');

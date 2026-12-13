@@ -5851,3 +5851,11 @@ body.app-shell .ambient-spotlight {
   color: var(--text-muted);
 }
 .auth-server-line strong { color: var(--text-secondary); font-weight: 500; }
+
+/* Onboarding step 5: how many items are paired */
+.rfid-pair-summary {
+  margin: 0 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.rfid-pair-summary.is-done { color: var(--status-green); }

@@ -24,10 +24,10 @@ class OnboardingManager {
       id: null
     };
     this.items = [
-      { name: 'Laptop', rfidUid: 'E2801160', category: 'Electronics', importance: 'critical' },
-      { name: 'Wallet', rfidUid: '5D88C94B', category: 'Personal', importance: 'critical' },
-      { name: 'Keys', rfidUid: 'C390E41A', category: 'Personal', importance: 'critical' },
-      { name: 'College ID Card', rfidUid: '04A23B9F', category: 'Credentials', importance: 'critical' }
+      { name: 'Laptop', rfidUid: '', category: 'Electronics', importance: 'critical' },
+      { name: 'Wallet', rfidUid: '', category: 'Personal', importance: 'critical' },
+      { name: 'Keys', rfidUid: '', category: 'Personal', importance: 'critical' },
+      { name: 'College ID Card', rfidUid: '', category: 'Credentials', importance: 'critical' }
     ];
   }
 
@@ -284,32 +284,32 @@ class OnboardingManager {
         if (this.userType === 'student') {
           this.bag.name = "My College Bag";
           this.items = [
-            { name: 'Laptop', rfidUid: 'E2801160', category: 'Electronics', importance: 'critical' },
-            { name: 'Student ID Card', rfidUid: '04A23B9F', category: 'Credentials', importance: 'critical' },
-            { name: 'Notebook & Pen', rfidUid: 'A1B2C3D4', category: 'Stationery', importance: 'medium' },
-            { name: 'Scientific Calculator', rfidUid: '7F3E2A10', category: 'Electronics', importance: 'medium' }
+            { name: 'Laptop', rfidUid: '', category: 'Electronics', importance: 'critical' },
+            { name: 'Student ID Card', rfidUid: '', category: 'Credentials', importance: 'critical' },
+            { name: 'Notebook & Pen', rfidUid: '', category: 'Stationery', importance: 'medium' },
+            { name: 'Scientific Calculator', rfidUid: '', category: 'Electronics', importance: 'medium' }
           ];
         } else if (this.userType === 'employee') {
           this.bag.name = "My Office Backpack";
           this.items = [
-            { name: 'Work Laptop', rfidUid: 'E2801160', category: 'Electronics', importance: 'critical' },
-            { name: 'Corporate Badge', rfidUid: '04A23B9F', category: 'Credentials', importance: 'critical' },
-            { name: 'Laptop Charger', rfidUid: 'EE55FF66', category: 'Electronics', importance: 'critical' },
-            { name: 'House Keys', rfidUid: 'C390E41A', category: 'Personal', importance: 'critical' }
+            { name: 'Work Laptop', rfidUid: '', category: 'Electronics', importance: 'critical' },
+            { name: 'Corporate Badge', rfidUid: '', category: 'Credentials', importance: 'critical' },
+            { name: 'Laptop Charger', rfidUid: '', category: 'Electronics', importance: 'critical' },
+            { name: 'House Keys', rfidUid: '', category: 'Personal', importance: 'critical' }
           ];
         } else if (this.userType === 'worker') {
           this.bag.name = "My Tool & Gear Bag";
           this.items = [
-            { name: 'Site Access Card', rfidUid: '04A23B9F', category: 'Credentials', importance: 'critical' },
-            { name: 'Tool Pouch', rfidUid: 'AA11BB22', category: 'Gear', importance: 'critical' },
-            { name: 'Safety Goggles', rfidUid: '5D88C94B', category: 'Safety', importance: 'medium' }
+            { name: 'Site Access Card', rfidUid: '', category: 'Credentials', importance: 'critical' },
+            { name: 'Tool Pouch', rfidUid: '', category: 'Gear', importance: 'critical' },
+            { name: 'Safety Goggles', rfidUid: '', category: 'Safety', importance: 'medium' }
           ];
         } else {
           this.bag.name = "My Everyday Bag";
           this.items = [
-            { name: 'Wallet', rfidUid: '5D88C94B', category: 'Personal', importance: 'critical' },
-            { name: 'Keys', rfidUid: 'C390E41A', category: 'Personal', importance: 'critical' },
-            { name: 'Earphones', rfidUid: '11223344', category: 'Electronics', importance: 'medium' }
+            { name: 'Wallet', rfidUid: '', category: 'Personal', importance: 'critical' },
+            { name: 'Keys', rfidUid: '', category: 'Personal', importance: 'critical' },
+            { name: 'Earphones', rfidUid: '', category: 'Electronics', importance: 'medium' }
           ];
         }
       });
@@ -496,8 +496,12 @@ class OnboardingManager {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2"><path d="M4 10a12 12 0 0 1 16 0"/><path d="M7 14a7 7 0 0 1 10 0"/><circle cx="12" cy="18" r="1.5" fill="var(--accent-cyan)"/></svg>
             <span class="sim-title">How pairing works</span>
           </div>
-          <p class="sim-desc">Tap <strong>Pair Tag</strong>, hold the item's tag against the bag's reader and press the bag's scan button. Items you skip keep a demo tag; you can pair them later in Settings.</p>
+          <p class="sim-desc">Tap <strong>Pair Tag</strong>, hold the item's tag against the bag's reader and press the bag's scan button. The bag only checks items that are paired. You can pair the rest later in Settings → Bags &amp; items.</p>
         </div>
+
+        <p class="rfid-pair-summary ${this.items.length && this.items.every(i => i.rfidPairedAt) ? 'is-done' : ''}">
+          ${this.items.filter(i => i.rfidPairedAt).length} of ${this.items.length} ${this.items.length === 1 ? 'item' : 'items'} paired${this.items.length && this.items.every(i => i.rfidPairedAt) ? ' ✓' : ''}
+        </p>
 
         <!-- Items Table / List -->
         <div class="rfid-items-table" id="rfidItemsList">
@@ -510,7 +514,7 @@ class OnboardingManager {
               <div class="rfid-item-right">
                 ${item.rfidPairedAt
                   ? `<span class="rfid-uid-badge" title="Paired RFID UID">${AuthManager.esc(item.rfidUid)}</span>`
-                  : `<span class="rfid-uid-badge is-demo" title="Demo tag: pair a real tag so the bag can detect this item">Not paired</span>`}
+                  : `<span class="rfid-uid-badge is-demo" title="Pair a tag so the bag can detect this item">Not paired</span>`}
                 <button type="button" class="btn-sim-touch btn-pair-tag" title="Pair this item with a physical RFID tag">${item.rfidPairedAt ? 'Re-pair' : 'Pair Tag'}</button>
                 <button type="button" class="btn-remove-item" title="Remove item">✕</button>
               </div>
@@ -573,10 +577,9 @@ class OnboardingManager {
 
     addBtn.addEventListener('click', () => {
       syncNames();
-      const randomUid = Math.random().toString(16).substring(2, 10).toUpperCase();
       this.items.push({
         name: 'New Belonging',
-        rfidUid: randomUid,
+        rfidUid: '',
         category: 'General',
         importance: 'medium'
       });
@@ -607,7 +610,8 @@ class OnboardingManager {
 
         const clash = this.items.find((it, i) => i !== idx && it.rfidPairedAt && it.rfidUid === result.uid);
         if (clash) {
-          alert(`Tag ${result.uid} is already paired with "${clash.name}". Use a different tag.`);
+          const msg = `Tag ${result.uid} is already paired with "${clash.name}". Use a different tag.`;
+          if (window.settingsManager) window.settingsManager.toast(msg, 'error'); else alert(msg);
           return;
         }
         this.items[idx].rfidUid = result.uid;
