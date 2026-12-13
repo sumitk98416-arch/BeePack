@@ -12,7 +12,20 @@
           "package_name": "com.beepack.rememberingbag"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "82686611690-39g6qevriaf9kak8rlcv1g1cbvugcml6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.beepack.rememberingbag",
+            "certificate_hash": "2c44249290d1fadfa078af40792f532b52ec9ca0"
+          }
+        },
+        {
+          "client_id": "82686611690-v0333t5sbske0tpt62p1fi217jupvk9u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCtUjDgbOFOaKah1sXQSspJjiBwJRLzYb0"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "82686611690-v0333t5sbske0tpt62p1fi217jupvk9u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
