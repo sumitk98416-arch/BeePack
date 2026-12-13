@@ -154,7 +154,8 @@ BeePack's server runs online as a **Neon Function** in the same region as its da
 
 - The Android app built on GitHub has this address built in (repository variable `APP_SERVER_URL`), and the ESP32 firmware uses it by default (HTTPS, certificate checked).
 - `backend/function.mjs` runs the same Express API (`npm start`) as a Neon Function; `neon.ts` declares it, its settings, and a schedule that fires due reminders every 30 minutes.
-- Deploy changes: put the secrets in `.env.deploy` (gitignored): `FIREBASE_SERVICE_ACCOUNT=<base64 of the Firebase key .json>` and `ALLOW_DEMO_LOGIN=true` (until Google sign-in is set up). Then run `neon deploy --env .env.deploy`.
+- Deploy changes: put the settings in `.env.deploy` (gitignored): `FIREBASE_SERVICE_ACCOUNT=<base64 of the Firebase key .json>`, `GOOGLE_CLIENT_ID=<Web client ID>` and `ALLOW_DEMO_LOGIN=false`. Then run `neon deploy --env .env.deploy`. After a deploy, the previous version can keep answering for a few minutes until it goes idle.
+- Sign-in is **Google only** online. `npm start` on a laptop still offers email sign-in (development) and uses the same database, so only run it on a network you trust.
 - `npm start` still runs the server (and the website) on your laptop, using the same database.
 
 ### Alerts: guard mode, missing items and phone notifications

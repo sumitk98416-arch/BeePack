@@ -15,9 +15,9 @@ export default defineConfig({
       source: "backend/function.mjs",
       env: {
         NODE_ENV: "production",
-        // Email-only sign-in stays on until Google sign-in is set up (anyone
-        // can type any email, so set this to "false" once Google works)
-        ALLOW_DEMO_LOGIN: { value: process.env.ALLOW_DEMO_LOGIN ?? "true", required: true },
+        // Email-only sign-in (no password: anyone could type anyone's email).
+        // Off: users sign in with Google. Only for testing, set "true".
+        ALLOW_DEMO_LOGIN: { value: process.env.ALLOW_DEMO_LOGIN ?? "false", required: true },
         // Firebase server key for phone notifications (base64 of the .json)
         FIREBASE_SERVICE_ACCOUNT: { value: process.env.FIREBASE_SERVICE_ACCOUNT, required: true },
         // Optional: Google sign-in and real email delivery
