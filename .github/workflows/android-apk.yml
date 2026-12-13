@@ -79,8 +79,8 @@ jobs:
             echo "No ANDROID_DEBUG_KEYSTORE secret: this build gets a new signing key."
             exit 0
           fi
-          mkdir -p "$HOME/.android"
-          echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+          # android/app/build.gradle signs debug builds with this file when it exists
+          echo "$KEYSTORE_B64" | base64 -d > android/beepack-debug.keystore
           echo "Signing with the fixed BeePack debug key."
 
       - name: Build the APK
