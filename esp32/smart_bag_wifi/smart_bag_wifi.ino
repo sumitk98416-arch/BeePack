@@ -68,7 +68,7 @@
 // security alerts).
 const unsigned long REED_DEBOUNCE_MS = 200;
 const unsigned long SCAN_DELAY_MS    = 800;   // after closing, before scanning
-const unsigned long SCAN_WINDOW_MS   = 3000;  // how long a scan listens for tags
+const unsigned long SCAN_WINDOW_MS   = 4000;  // how long a scan listens for tags
 // Reader receive gain. The maximum (48 dB) garbles replies from a card close
 // to the coil on some RC522 boards; 43 dB read every time in testing and still
 // reaches tags further inside the bag.
@@ -366,13 +366,18 @@ void triggerScan() {
   delay(30);
 
   unsigned long start = millis();
-  bool wakeAll = false;
+  // Gains to cycle through: how strong the reply is depends on how far the tag
+  // is from the coil, and on some boards the highest gain garbles close tags
+  const byte scanGains[] = {READER_GAIN, MFRC522::RxGain_38dB, MFRC522::RxGain_max};
+  unsigned int attempt = 0;
   while (millis() - start < SCAN_WINDOW_MS) {
     // Alternate two ways of asking: "any new card?" (REQA) reaches tags not
     // read yet, "every card, wake up" (WUPA) also reaches tags that missed
     // REQA. Clone RC522 readers with Ultralight/NTAG tags often only answer
     // WUPA. A tag read twice is only counted once.
-    wakeAll = !wakeAll;
+    bool wakeAll = attempt % 2 == 1;
+    if (attempt % 2 == 0) mfrc522.PCD_SetAntennaGain(scanGains[(attempt / 2) % 3]);
+    attempt++;
     if (cardAnswers(wakeAll) && mfrc522.PICC_ReadCardSerial()) {
       String uid = "";
       for (byte i = 0; i < mfrc522.uid.size; i++) {
@@ -395,6 +400,7 @@ void triggerScan() {
     delay(20);
   }
 
+  mfrc522.PCD_SetAntennaGain(READER_GAIN);
   digitalWrite(STATUS_LED_PIN, LOW);
   Serial.printf(">> Scan done: %d tag(s)\n", detectedTagCount);
   reportScan();

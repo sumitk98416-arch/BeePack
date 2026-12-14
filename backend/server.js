@@ -983,7 +983,7 @@ app.post('/api/bag/check', requireAuth, handleBagCheck);
 // items is captured (and linked to the item, if the window was opened for one).
 // ----------------------------------------------------
 const PAIRING_WINDOW_MS = Number(process.env.PAIRING_WINDOW_MS) || 60 * 1000;
-const tagCaptures = new Map(); // userId -> capture state (in memory; windows are short-lived)
+// The open window is kept in the database (store.tagCaptures, id = user id)
 
 function normalizeUid(uid) {
   return String(uid || '').trim().toUpperCase().replace(/[^0-9A-F]/g, '');
@@ -1002,8 +1002,8 @@ async function findItemWithUid(userId, uid, exceptItemId = null) {
   return items.find(i => normalizeUid(i.rfidUid) === uid && i.id !== exceptItemId) || null;
 }
 
-function getCapture(userId) {
-  const capture = tagCaptures.get(userId);
+async function getCapture(userId) {
+  const capture = await store.tagCaptures.get(userId);
   if (capture && capture.status === 'waiting' && Date.now() > capture.expiresAt) {
     capture.status = 'expired';
     capture.message = 'No tag was scanned in time.';
@@ -1065,16 +1065,16 @@ app.post('/api/rfid/capture', requireAuth, async (req, res) => {
     lastScanAt: null,
     message: 'Hold the tag against the reader and press the scan button on the bag.'
   };
-  tagCaptures.set(req.user.id, capture);
+  await store.tagCaptures.save({ id: req.user.id, userId: req.user.id, ...capture });
   res.status(201).json({ success: true, capture });
 });
 
-app.get('/api/rfid/capture', requireAuth, (req, res) => {
-  res.json({ success: true, capture: getCapture(req.user.id) || { status: 'idle' } });
+app.get('/api/rfid/capture', requireAuth, async (req, res) => {
+  res.json({ success: true, capture: (await getCapture(req.user.id)) || { status: 'idle' } });
 });
 
-app.delete('/api/rfid/capture', requireAuth, (req, res) => {
-  tagCaptures.delete(req.user.id);
+app.delete('/api/rfid/capture', requireAuth, async (req, res) => {
+  await store.tagCaptures.remove({ id: req.user.id });
   res.json({ success: true });
 });
 
@@ -1093,9 +1093,10 @@ app.post('/api/hardware/scan', requireDevice, async (req, res) => {
 
   // A scan made while a pairing window is open is a pairing scan, not a bag
   // check: don't record it in scan history (it would show items as missing).
-  const capture = getCapture(user.id);
+  const capture = await getCapture(user.id);
   if (capture && capture.status === 'waiting') {
     await applyScanToCapture(capture, user.id, cleanUids);
+    await store.tagCaptures.save(capture);
     const paired = capture.status === 'captured';
     return res.json({
       success: true,
@@ -2400,7 +2401,6 @@ app.post('/api/reset-db', async (req, res) => {
     return res.status(404).json({ success: false, error: "Not found" });
   }
   await database.reset();
-  tagCaptures.clear();
   res.json({ success: true, message: "Database reset to defaults" });
 });
 

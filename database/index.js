@@ -24,6 +24,10 @@ const COLLECTIONS = {
   reminders: { table: 'reminders', owned: true, key: (d) => d.reminderId || d.id },
   notificationSettings: { table: 'notification_settings', owned: true },
   pushTokens: { table: 'push_tokens', owned: true }, // phones to send notifications to
+  // Open tag-pairing window, one per user (id = user id). In the database, not
+  // in memory: the online server runs as several short-lived copies, and the
+  // bag's scan may reach a different copy than the app that opened the window.
+  tagCaptures: { table: 'tag_captures', owned: true },
   scans: { table: 'scans', owned: true, newestFirst: true, keep: 100 },
   notifications: { table: 'notifications', owned: true, newestFirst: true, keep: 100 },
   activities: { table: 'activities', owned: true, newestFirst: true, keep: 300, key: (d) => d.activityId || d.id },
@@ -33,7 +37,7 @@ const COLLECTIONS = {
 };
 
 // Bump whenever the tables change, so existing databases get the new ones
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
 
 function schemaSql() {
   const tables = Object.entries(COLLECTIONS)
