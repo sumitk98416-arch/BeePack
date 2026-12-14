@@ -69,6 +69,10 @@
 const unsigned long REED_DEBOUNCE_MS = 200;
 const unsigned long SCAN_DELAY_MS    = 800;   // after closing, before scanning
 const unsigned long SCAN_WINDOW_MS   = 3000;  // how long a scan listens for tags
+// Reader receive gain. The maximum (48 dB) garbles replies from a card close
+// to the coil on some RC522 boards; 43 dB read every time in testing and still
+// reaches tags further inside the bag.
+const byte READER_GAIN = MFRC522::RxGain_43dB;
 
 // ================= DEFAULT CONFIG =================
 #define DEFAULT_SERVER_URL "https://br-divine-feather-bik9yw6e-api.compute.c-5.ap-southeast-1.aws.neon.tech" // BeePack online server
@@ -216,7 +220,7 @@ void setup() {
   SPI.begin(18, 19, 23, SS_PIN); // SCK, MISO, MOSI, SS
   mfrc522.PCD_Init();
   delay(50);
-  mfrc522.PCD_SetAntennaGain(mfrc522.RxGain_max);
+  mfrc522.PCD_SetAntennaGain(READER_GAIN);
   byte v = mfrc522.PCD_ReadRegister(mfrc522.VersionReg);
   Serial.printf(">> RC522 version: 0x%02X %s\n", v,
                 (v == 0x91 || v == 0x92) ? "(OK)" : (v == 0x00 || v == 0xFF) ? "(NOT RESPONDING - check 3.3V and SPI wiring)" : "(detected)");
@@ -362,8 +366,14 @@ void triggerScan() {
   delay(30);
 
   unsigned long start = millis();
+  bool wakeAll = false;
   while (millis() - start < SCAN_WINDOW_MS) {
-    if (mfrc522.PICC_IsNewCardPresent() && mfrc522.PICC_ReadCardSerial()) {
+    // Alternate two ways of asking: "any new card?" (REQA) reaches tags not
+    // read yet, "every card, wake up" (WUPA) also reaches tags that missed
+    // REQA. Clone RC522 readers with Ultralight/NTAG tags often only answer
+    // WUPA. A tag read twice is only counted once.
+    wakeAll = !wakeAll;
+    if (cardAnswers(wakeAll) && mfrc522.PICC_ReadCardSerial()) {
       String uid = "";
       for (byte i = 0; i < mfrc522.uid.size; i++) {
         if (mfrc522.uid.uidByte[i] < 0x10) uid += "0";
@@ -389,6 +399,15 @@ void triggerScan() {
   Serial.printf(">> Scan done: %d tag(s)\n", detectedTagCount);
   reportScan();
   isScanning = false;
+}
+
+// Does any card answer? wakeAll also wakes cards put to sleep (HaltA).
+bool cardAnswers(bool wakeAll) {
+  if (!wakeAll) return mfrc522.PICC_IsNewCardPresent();
+  byte atqa[2];
+  byte size = sizeof(atqa);
+  MFRC522::StatusCode st = mfrc522.PICC_WakeupA(atqa, &size);
+  return st == MFRC522::STATUS_OK || st == MFRC522::STATUS_COLLISION;
 }
 
 void reportScan() {
@@ -620,40 +639,43 @@ String itemName(const String& uid) {
 // Reader troubleshooting (serial RFIDTEST): is the antenna on, does any card
 // answer, and what type is it? Hold a card on the reader while it runs.
 void rfidTest() {
-  Serial.println(">> RFID test (10 s): hold a card flat on the reader...");
+  Serial.println(">> RFID test (16 s): hold a card flat on the reader...");
   mfrc522.PCD_AntennaOn();
   byte version = mfrc522.PCD_ReadRegister(mfrc522.VersionReg);
   byte tx = mfrc522.PCD_ReadRegister(mfrc522.TxControlReg);
-  Serial.printf("   chip 0x%02X | antenna %s (TxControl 0x%02X) | gain 0x%02X\n",
-                version, (tx & 0x03) == 0x03 ? "ON" : "OFF", tx, mfrc522.PCD_GetAntennaGain());
-  int answers = 0, silent = 0, errors = 0;
-  String lastError = "";
-  unsigned long start = millis();
-  while (millis() - start < 10000) {
-    byte atqa[2];
-    byte size = sizeof(atqa);
-    MFRC522::StatusCode st = mfrc522.PICC_WakeupA(atqa, &size);
-    if (st == MFRC522::STATUS_OK || st == MFRC522::STATUS_COLLISION) {
-      answers++;
-      if (mfrc522.PICC_ReadCardSerial()) {
-        String uid = "";
-        for (byte i = 0; i < mfrc522.uid.size; i++) { if (mfrc522.uid.uidByte[i] < 0x10) uid += "0"; uid += String(mfrc522.uid.uidByte[i], HEX); }
-        uid.toUpperCase();
-        Serial.printf("   card %s (%s)\n", uid.c_str(), mfrc522.PICC_GetTypeName(mfrc522.PICC_GetType(mfrc522.uid.sak)));
+  Serial.printf("   chip 0x%02X | antenna %s (TxControl 0x%02X)\n",
+                version, (tx & 0x03) == 0x03 ? "ON" : "OFF", tx);
+  // Try each receiver gain: a card right on the coil can be read badly at
+  // the highest gain, a card further away needs it
+  const byte gains[] = {0x20, 0x40, 0x50, 0x60, 0x70};
+  const int dB[] = {23, 33, 38, 43, 48};
+  String lastUid = "";
+  for (int g = 0; g < 5; g++) {
+    mfrc522.PCD_SetAntennaGain(gains[g]);
+    int reads = 0, silent = 0, errors = 0;
+    unsigned long start = millis();
+    while (millis() - start < 3000) {
+      byte atqa[2];
+      byte size = sizeof(atqa);
+      MFRC522::StatusCode st = mfrc522.PICC_WakeupA(atqa, &size);
+      if ((st == MFRC522::STATUS_OK || st == MFRC522::STATUS_COLLISION) && mfrc522.PICC_ReadCardSerial()) {
+        reads++;
+        lastUid = "";
+        for (byte i = 0; i < mfrc522.uid.size; i++) { if (mfrc522.uid.uidByte[i] < 0x10) lastUid += "0"; lastUid += String(mfrc522.uid.uidByte[i], HEX); }
+        lastUid.toUpperCase();
+        mfrc522.PICC_HaltA();
+      } else if (st == MFRC522::STATUS_TIMEOUT) {
+        silent++;
       } else {
-        Serial.println("   a card answered but its ID couldn't be read");
+        errors++;
       }
-      mfrc522.PICC_HaltA();
-    } else if (st == MFRC522::STATUS_TIMEOUT) {
-      silent++;
-    } else {
-      errors++;
-      lastError = mfrc522.GetStatusCodeName(st);
+      delay(50);
     }
-    delay(100);
+    Serial.printf("   gain %d dB: card read %d | no answer %d | errors %d\n", dB[g], reads, silent, errors);
   }
-  Serial.printf(">> RFID test done: card answered %d times | no answer %d | errors %d%s%s\n",
-                answers, silent, errors, lastError.length() ? " (last: " : "", lastError.length() ? (lastError + ")").c_str() : "");
+  mfrc522.PCD_SetAntennaGain(READER_GAIN);
+  if (lastUid.length()) Serial.printf(">> RFID test done: card %s\n", lastUid.c_str());
+  else Serial.println(">> RFID test done: no card read");
 }
 
 void listItems() {
