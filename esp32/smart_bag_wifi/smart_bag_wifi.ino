@@ -18,7 +18,9 @@
  *     app. Opening the bag while it's on is a SECURITY ALERT (phone + email).
  *  7. LED feedback: one long blink = all items present, fast blinks = items
  *     missing, rapid blinks = security alert.
- *  8. Serial commands: s = scan now, g = toggle guard mode, l = list items
+ *  8. BOOT button: press = scan now; hold 5 s = open the setup page (Wi-Fi
+ *     "BeePack-Setup", http://192.168.4.1) to change Wi-Fi or connect the bag.
+ *     Serial commands: s = scan now, g = toggle guard mode, l = list items
  *     (plus WIFI:, SERVER:, LINK:, KEY:, STATUS, RESET_WIFI for setup).
  *  9. Event output: every event is printed as one JSON line:
  *     EVENT:{"type":"missing_items|all_present|bag_opened|bag_closed|security_alert|guard_mode","detail":"...","ms":123}
@@ -40,6 +42,9 @@
 #include <WebServer.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <time.h>
+#include "esp_netif.h"
+#include "lwip/ip_addr.h"
 #include <Preferences.h>
 #include <ArduinoJson.h>
 
@@ -140,6 +145,10 @@ bool isScanning = false;
 bool guardMode = false;
 bool guardSyncPending = false; // guard changed on the bag while offline
 String pendingLinkCode = "";   // code to swap for the device key once online
+bool manualPortal = false;      // setup page opened by holding BOOT (stays open while online)
+unsigned long manualPortalSince = 0;
+const unsigned long SETUP_HOLD_MS = 5000;               // hold BOOT this long
+const unsigned long MANUAL_PORTAL_MS = 10UL * 60 * 1000; // then it closes by itself
 unsigned long lastWifiRetry = 0;
 const unsigned long WIFI_RETRY_MS = 60000; // while the setup portal is open
 
@@ -213,6 +222,7 @@ void setup() {
                 (v == 0x91 || v == 0x92) ? "(OK)" : (v == 0x00 || v == 0xFF) ? "(NOT RESPONDING - check 3.3V and SPI wiring)" : "(detected)");
 
   secureClient.setCACert(ROOT_CA);
+  WiFi.onEvent(onWifiGotIp, ARDUINO_EVENT_WIFI_STA_GOT_IP);
   loadConfig();
   Serial.printf(">> Server: %s | Device key: %s | Guard mode: %s | Items saved: %d\n",
                 serverUrl.c_str(), deviceKey.length() ? "set" : "NOT SET (send KEY:<key>)",
@@ -252,10 +262,22 @@ void loop() {
     }
   }
 
+  // BOOT button: a short press scans the bag; holding it for 5 seconds opens
+  // the setup page (change Wi-Fi, connect to an account), even when online
   if (digitalRead(BUTTON_PIN) == LOW) {
-    Serial.println(">> Scan button pressed");
-    delay(200);
-    triggerScan();
+    unsigned long pressedAt = millis();
+    while (digitalRead(BUTTON_PIN) == LOW && millis() - pressedAt < SETUP_HOLD_MS) delay(10);
+    if (millis() - pressedAt >= SETUP_HOLD_MS) {
+      Serial.println(">> BOOT held: opening the setup page");
+      ledBlink(5, 60, 60);
+      manualPortal = true;
+      manualPortalSince = millis();
+      startConfigPortal();
+      while (digitalRead(BUTTON_PIN) == LOW) delay(10); // wait for release
+    } else {
+      Serial.println(">> Scan button pressed");
+      triggerScan();
+    }
   }
 
   // Reed switch: a reading counts once it has been stable for REED_DEBOUNCE_MS
@@ -547,6 +569,19 @@ bool linkDevice(const String& rawCode) {
 // While the setup portal is open, keep trying the saved Wi-Fi (e.g. the
 // hotspot was off when the bag started). Once connected, close the portal.
 void retryWifiInBackground() {
+  // Opened by holding BOOT: stays open (even though Wi-Fi works) until it's
+  // used or 10 minutes pass
+  if (manualPortal) {
+    if (millis() - manualPortalSince < MANUAL_PORTAL_MS) return;
+    Serial.println(">> Setup page closed (not used for 10 minutes)");
+    manualPortal = false;
+    apModeActive = false;
+    setupServer.stop();
+    WiFi.softAPdisconnect(true);
+    if (WiFi.status() == WL_CONNECTED) WiFi.mode(WIFI_STA);
+    digitalWrite(STATUS_LED_PIN, LOW);
+    return;
+  }
   if (wifiSsid.length() == 0) return;
   if (WiFi.status() == WL_CONNECTED) {
     Serial.printf(">> Wi-Fi connected (%s): closing the setup portal\n", WiFi.localIP().toString().c_str());
@@ -582,6 +617,45 @@ String itemName(const String& uid) {
   return "";
 }
 
+// Reader troubleshooting (serial RFIDTEST): is the antenna on, does any card
+// answer, and what type is it? Hold a card on the reader while it runs.
+void rfidTest() {
+  Serial.println(">> RFID test (10 s): hold a card flat on the reader...");
+  mfrc522.PCD_AntennaOn();
+  byte version = mfrc522.PCD_ReadRegister(mfrc522.VersionReg);
+  byte tx = mfrc522.PCD_ReadRegister(mfrc522.TxControlReg);
+  Serial.printf("   chip 0x%02X | antenna %s (TxControl 0x%02X) | gain 0x%02X\n",
+                version, (tx & 0x03) == 0x03 ? "ON" : "OFF", tx, mfrc522.PCD_GetAntennaGain());
+  int answers = 0, silent = 0, errors = 0;
+  String lastError = "";
+  unsigned long start = millis();
+  while (millis() - start < 10000) {
+    byte atqa[2];
+    byte size = sizeof(atqa);
+    MFRC522::StatusCode st = mfrc522.PICC_WakeupA(atqa, &size);
+    if (st == MFRC522::STATUS_OK || st == MFRC522::STATUS_COLLISION) {
+      answers++;
+      if (mfrc522.PICC_ReadCardSerial()) {
+        String uid = "";
+        for (byte i = 0; i < mfrc522.uid.size; i++) { if (mfrc522.uid.uidByte[i] < 0x10) uid += "0"; uid += String(mfrc522.uid.uidByte[i], HEX); }
+        uid.toUpperCase();
+        Serial.printf("   card %s (%s)\n", uid.c_str(), mfrc522.PICC_GetTypeName(mfrc522.PICC_GetType(mfrc522.uid.sak)));
+      } else {
+        Serial.println("   a card answered but its ID couldn't be read");
+      }
+      mfrc522.PICC_HaltA();
+    } else if (st == MFRC522::STATUS_TIMEOUT) {
+      silent++;
+    } else {
+      errors++;
+      lastError = mfrc522.GetStatusCodeName(st);
+    }
+    delay(100);
+  }
+  Serial.printf(">> RFID test done: card answered %d times | no answer %d | errors %d%s%s\n",
+                answers, silent, errors, lastError.length() ? " (last: " : "", lastError.length() ? (lastError + ")").c_str() : "");
+}
+
 void listItems() {
   Serial.printf(">> %s: %d registered item(s), guard mode %s\n",
                 bagName.length() ? bagName.c_str() : "This bag", itemCount, guardMode ? "ON" : "off");
@@ -610,12 +684,56 @@ void explainHttpError(int code) {
       : "!! The server rejected the device key. It may have been replaced: copy the current key from the app and send KEY:<key>.");
   } else if (code < 0) {
     Serial.printf("!! Can't reach the server at %s (%s)\n", serverUrl.c_str(), HTTPClient::errorToString(code).c_str());
+    if (serverUrl.startsWith("https://")) {
+      char reason[128] = "";
+      secureClient.lastError(reason, sizeof(reason));
+      if (reason[0]) Serial.printf("   Secure connection: %s\n", reason);
+    }
   }
+}
+
+// HTTPS checks the certificate's dates, so the clock must be right: it's set
+// from the internet every time Wi-Fi connects (however it connected)
+void onWifiGotIp(WiFiEvent_t event, WiFiEventInfo_t info) {
+  useReliableDns();
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+}
+
+// Some Wi-Fi networks (e.g. phone hotspots on IPv6-only mobile networks)
+// answer address lookups badly for IPv4 devices like the ESP32. Look up names
+// through Google's DNS first; the Wi-Fi's own DNS stays as the backup for
+// networks that block outside DNS.
+IPAddress networkDns;
+void useReliableDns() {
+  esp_netif_t* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (!sta) return;
+  esp_netif_dns_info_t current;
+  if (esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &current) == ESP_OK &&
+      current.ip.type == ESP_IPADDR_TYPE_V4 && current.ip.u_addr.ip4.addr != ipaddr_addr("8.8.8.8")) {
+    networkDns = IPAddress(current.ip.u_addr.ip4.addr);
+    if (networkDns != IPAddress(0, 0, 0, 0)) esp_netif_set_dns_info(sta, ESP_NETIF_DNS_BACKUP, &current);
+  }
+  esp_netif_dns_info_t google;
+  google.ip.type = ESP_IPADDR_TYPE_V4;
+  google.ip.u_addr.ip4.addr = ipaddr_addr("8.8.8.8");
+  esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &google);
+}
+
+bool clockIsSet() { return time(nullptr) > 1700000000; } // after Nov 2023
+
+bool waitForClock(unsigned long maxMs) {
+  unsigned long start = millis();
+  while (!clockIsSet() && millis() - start < maxMs) delay(100);
+  return clockIsSet();
 }
 
 // Start a request to the server: HTTPS (certificate checked) or plain HTTP
 void beginRequest(HTTPClient& http, const String& path) {
+  useReliableDns();
   String url = serverUrl + path;
+  if (url.startsWith("https://") && !waitForClock(10000)) {
+    Serial.println("!! The bag's clock isn't set yet (needed for HTTPS). Check that the Wi-Fi has internet.");
+  }
   if (url.startsWith("https://")) http.begin(secureClient, url);
   else http.begin(plainClient, url);
   http.setTimeout(8000);
@@ -627,24 +745,34 @@ int httpPost(const String& path, const String& payload, String& response) {
     Serial.println("!! Wi-Fi not connected");
     return -1;
   }
-  HTTPClient http;
-  beginRequest(http, path);
-  http.addHeader("Content-Type", "application/json");
-  int code = http.POST(payload);
-  if (code > 0) response = http.getString();
+  int code = -1;
+  for (int attempt = 1; attempt <= 2; attempt++) { // one retry if the server couldn't be reached
+    HTTPClient http;
+    beginRequest(http, path);
+    http.addHeader("Content-Type", "application/json");
+    code = http.POST(payload);
+    if (code > 0) response = http.getString();
+    http.end();
+    if (code > 0) break;
+    if (attempt == 1) delay(700);
+  }
   if (code != 200) explainHttpError(code);
-  http.end();
   return code;
 }
 
 int httpGet(const String& path, String& response) {
   if (WiFi.status() != WL_CONNECTED) return -1;
-  HTTPClient http;
-  beginRequest(http, path);
-  int code = http.GET();
-  if (code > 0) response = http.getString();
+  int code = -1;
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    HTTPClient http;
+    beginRequest(http, path);
+    code = http.GET();
+    if (code > 0) response = http.getString();
+    http.end();
+    if (code > 0) break;
+    if (attempt == 1) delay(700);
+  }
   if (code != 200) explainHttpError(code);
-  http.end();
   return code;
 }
 
@@ -682,6 +810,8 @@ void handleSerialCommand(String cmd) {
     saveDeviceKey(cmd.substring(4));
     Serial.printf(">> Saved device key (%d chars).\n", deviceKey.length());
     syncDeviceState();
+  } else if (cmd.equalsIgnoreCase("RFIDTEST")) {
+    rfidTest();
   } else if (cmd.equalsIgnoreCase("RESET_WIFI")) {
     prefs.begin("beepack", false);
     prefs.remove("ssid");
@@ -693,6 +823,7 @@ void handleSerialCommand(String cmd) {
     startConfigPortal();
   } else if (cmd.equalsIgnoreCase("STATUS")) {
     byte v = mfrc522.PCD_ReadRegister(mfrc522.VersionReg);
+    Serial.printf("DNS | main=%s backup(network)=%s\n", WiFi.dnsIP(0).toString().c_str(), WiFi.dnsIP(1).toString().c_str());
     Serial.printf("STATUS | WiFi=%s | IP=%s | Server=%s | Key=%s | RC522=0x%02X | Bag=%s | Guard=%s | Items=%d\n",
                   (WiFi.status() == WL_CONNECTED) ? "CONNECTED" : (apModeActive ? "SETUP_PORTAL" : "DISCONNECTED"),
                   WiFi.localIP().toString().c_str(), serverUrl.c_str(), deviceKey.length() ? "set" : "MISSING", v,
@@ -785,6 +916,7 @@ void saveItems() {
 // ============================================================================
 bool connectToWifi() {
   apModeActive = false;
+  manualPortal = false;
   setupServer.stop();
   WiFi.mode(WIFI_STA);
   WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
@@ -792,7 +924,7 @@ bool connectToWifi() {
   Serial.printf(">> Connecting to Wi-Fi '%s'", wifiSsid.c_str());
   unsigned long start = millis();
   bool led = false;
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 15000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 25000) {
     led = !led;
     digitalWrite(STATUS_LED_PIN, led ? HIGH : LOW);
     Serial.print(".");

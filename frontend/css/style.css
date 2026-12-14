@@ -5859,3 +5859,14 @@ body.app-shell .ambient-spotlight {
   color: var(--text-secondary);
 }
 .rfid-pair-summary.is-done { color: var(--status-green); }
+
+/* BeePack logo (navigation bar, phone welcome screen, footer) */
+.rfid-pulse-icon:has(img) { width: 28px; height: 28px; }
+.rfid-pulse-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 22%;
+  box-shadow: 0 0 0 1px rgba(0, 229, 255, 0.18), 0 0 14px rgba(0, 229, 255, 0.18);
+}
+.footer-logo .rfid-pulse-icon:has(img) { width: 24px; height: 24px; }

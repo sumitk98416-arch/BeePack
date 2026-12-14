@@ -283,7 +283,7 @@ class SettingsManager {
     const codes = this.linkCodes || {};
     return `
       <section class="db-card st-card">
-        <div class="st-card-head"><h2>Bag devices</h2><p>Connect each bag's BeePack device (ESP32) to your account. Tap <strong>Get code</strong>, then type the code on the device's setup page (join the <strong>BeePack-Setup</strong> Wi-Fi), or send <code>LINK:&lt;code&gt;</code> to it over USB.</p></div>
+        <div class="st-card-head"><h2>Bag devices</h2><p>Connect each bag's BeePack device (ESP32) to your account. Tap <strong>Get code</strong>. Then hold the bag's <strong>BOOT</strong> button for 5 seconds, join the <strong>BeePack-Setup</strong> Wi-Fi on your phone and type the code on the page that opens (or send <code>LINK:&lt;code&gt;</code> over USB).</p></div>
         ${withKeys.length === 0 ? `<p class="db-empty">${this.bags.length ? 'Connect the app to the BeePack server above first.' : 'Create a bag first.'}</p>` : `
           <ul class="st-keys">
             ${withKeys.map(b => {
